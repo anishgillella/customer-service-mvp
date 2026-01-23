@@ -116,6 +116,61 @@ The technology choices prioritize:
 | **Deepgram** | Speech-to-text | Fast, accurate (via VAPI) |
 | **ElevenLabs** | Text-to-speech | Natural voices (via VAPI) |
 
+### Observability & Telemetry
+
+| Technology | Purpose | Rationale |
+|------------|---------|-----------|
+| **Langfuse** | LLM observability | Open source, cost tracking, prompt management |
+
+**Why Langfuse over alternatives:**
+- Open source with self-hosting option (data privacy)
+- Excellent cost tracking per conversation/agent/model
+- Prompt management and versioning
+- Built-in evaluations for quality monitoring
+- Works seamlessly with OpenRouter
+- Generous free tier for development
+
+---
+
+## Communication Channels (Development Stack)
+
+For development and testing, we use a zero-cost stack. For production, consider paid tiers.
+
+### Channel Technologies
+
+| Channel | Technology | Cost | Purpose |
+|---------|------------|------|---------|
+| **Voice** | VAPI | Free tier ($10 credits) | Inbound/outbound calls with AI |
+| **Chat** | Custom WebSocket Widget | $0 | Real-time web chat |
+| **Email** | Gmail API | $0 | Async support, confirmations |
+| **SMS** | Twilio | Free trial ($15 credits) | Alerts, notifications |
+
+### Why This Stack?
+
+**Voice - VAPI:**
+- Squads feature enables seamless agent handoffs
+- Built-in Deepgram (STT) + ElevenLabs (TTS)
+- $10 free credits sufficient for development
+- Production: ~$0.05-0.10 per minute
+
+**Chat - Custom Widget:**
+- Full control over UI/UX
+- WebSocket for real-time
+- No third-party dependencies
+- Production: Same (self-hosted)
+
+**Email - Gmail API:**
+- Free for development with personal account
+- OAuth-based authentication
+- Good for testing flows
+- Production: Consider Resend or SendGrid ($20-50/mo)
+
+**SMS - Twilio:**
+- Industry standard, reliable
+- $15.50 free trial credits
+- Easy webhook integration
+- Production: ~$0.0079/SMS
+
 ---
 
 ## External Integrations
