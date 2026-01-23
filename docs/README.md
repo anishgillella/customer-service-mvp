@@ -1206,6 +1206,7 @@ interface TenantConfig {
 | **AeroAPI** | Flight data | ✅ Have |
 | **AviationStack** | Flight schedules | ✅ Have |
 | **Mem0** | Long-term memory | Needed |
+| **Langfuse** | LLM observability & cost tracking | Needed (or self-host) |
 | **Deepgram** | Speech-to-text | Via VAPI |
 | **ElevenLabs** | Text-to-speech | Via VAPI |
 
@@ -1295,24 +1296,25 @@ interface TenantConfig {
 docs/
 ├── README.md                       # This file - comprehensive overview
 │
-├── 00-overview/
+├── 00-overview/                     # ✅ COMPLETE
 │   ├── product-vision.md           # Why we're building this
 │   ├── system-architecture.md      # Detailed architecture diagrams
 │   └── tech-stack.md               # Technology decisions & rationale
 │
-├── 01-foundation/
+├── 01-foundation/                   # ✅ COMPLETE
 │   ├── project-structure.md        # Code organization
 │   ├── database-schema.md          # Full PostgreSQL schema
 │   ├── authentication.md           # Auth implementation
 │   └── multi-tenancy.md            # Tenant isolation & config
 │
-├── 02-core-ai/
+├── 02-core-ai/                      # ✅ COMPLETE
 │   ├── ai-orchestration.md         # How the 3 agents coordinate
 │   ├── agent-prompts.md            # System prompts for each agent
 │   ├── tools-reference.md          # All available tools documented
-│   └── sentiment-escalation.md     # Frustration detection & handoffs
+│   ├── sentiment-escalation.md     # Frustration detection & handoffs
+│   └── observability-costs.md      # Langfuse integration, cost tracking, telemetry
 │
-├── 03-channels/
+├── 03-channels/                     # ✅ COMPLETE
 │   ├── overview.md                 # Multi-channel strategy
 │   ├── voice-vapi.md               # VAPI integration & squads
 │   ├── chat-widget.md              # Widget implementation
