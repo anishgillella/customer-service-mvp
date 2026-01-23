@@ -93,20 +93,20 @@ TRACE: conversation_abc123
 │
 ├── SPAN: message_processing
 │   ├── SPAN: sentiment_analysis
-│   │   └── GENERATION: gpt-4o-mini (sentiment)
+│   │   └── GENERATION: google/gemini-2.5-flash (sentiment)
 │   │       ├── Input tokens: 150
 │   │       ├── Output tokens: 50
 │   │       ├── Cost: $0.0003
-│   │       └── Latency: 245ms
+│   │       └── Latency: 180ms
 │   │
 │   ├── SPAN: agent_selection
 │   │
 │   └── SPAN: agent_execution (main_support)
-│       ├── GENERATION: claude-3-5-sonnet (reasoning)
+│       ├── GENERATION: google/gemini-3-flash-preview (reasoning)
 │       │   ├── Input tokens: 2500
 │       │   ├── Output tokens: 350
-│       │   ├── Cost: $0.012
-│       │   └── Latency: 1850ms
+│       │   ├── Cost: $0.0039
+│       │   └── Latency: 1200ms
 │       │
 │       ├── SPAN: tool_call (get_flight_status)
 │       │   ├── Latency: 320ms
@@ -143,12 +143,15 @@ langfuse = Langfuse(
 )
 
 # Model pricing configuration (cents per 1K tokens)
+# Note: Check OpenRouter for current pricing
 MODEL_COSTS = {
-    "claude-3-5-sonnet-20241022": {"input": 0.3, "output": 1.5},
-    "claude-3-5-haiku-20241022": {"input": 0.08, "output": 0.4},
-    "gpt-4o-mini": {"input": 0.015, "output": 0.06},
-    "gpt-4o": {"input": 0.5, "output": 1.5},
-    "text-embedding-3-small": {"input": 0.002, "output": 0},
+    # Primary models (Google Gemini via OpenRouter)
+    "google/gemini-3-flash-preview": {"input": 0.01, "output": 0.04},
+    "google/gemini-2.5-flash": {"input": 0.0075, "output": 0.03},
+    # Fallback models
+    "anthropic/claude-3.5-sonnet": {"input": 0.3, "output": 1.5},
+    # Embeddings
+    "openai/text-embedding-3-small": {"input": 0.002, "output": 0},
 }
 
 
@@ -481,15 +484,15 @@ class CostOptimizer:
         """Route to appropriate model based on task complexity."""
 
         MODEL_ROUTING = {
-            "sentiment_analysis": "gpt-4o-mini",  # Fast, cheap
-            "simple_query": "gpt-4o-mini",
-            "complex_reasoning": "claude-3-5-sonnet",
-            "complaints_handling": "claude-3-5-sonnet",  # Needs empathy
-            "summarization": "gpt-4o-mini",
-            "embedding": "text-embedding-3-small"
+            "sentiment_analysis": "google/gemini-2.5-flash",  # Fast, cheap
+            "simple_query": "google/gemini-2.5-flash",
+            "complex_reasoning": "google/gemini-3-flash-preview",
+            "complaints_handling": "google/gemini-3-flash-preview",  # Needs empathy
+            "summarization": "google/gemini-2.5-flash",
+            "embedding": "openai/text-embedding-3-small"
         }
 
-        return MODEL_ROUTING.get(task, "gpt-4o-mini")
+        return MODEL_ROUTING.get(task, "google/gemini-2.5-flash")
 
     # 2. Response caching
     async def get_cached_response(self, query_hash: str) -> Optional[str]:

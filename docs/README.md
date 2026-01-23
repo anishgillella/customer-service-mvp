@@ -551,11 +551,12 @@ if sentiment.frustration > 0.8:
     await transfer_to_complaints(context_summary)
 ```
 
-**Escalation Triggers**:
-- Sustained high frustration (2+ messages)
-- Keywords: "ridiculous", "unacceptable", "lawyer", "sue"
-- Explicit request for human
+**Escalation Triggers** (LLM-based analysis):
+- Sustained high frustration detected by LLM (2+ messages)
+- Sentiment trajectory declining over conversation
+- Explicit request for human agent
 - Repeated failed resolution attempts
+- Context indicates issue is beyond AI capability
 
 ---
 
@@ -1144,13 +1145,12 @@ interface TenantConfig {
 
 | Component | Model | Reasoning |
 |-----------|-------|-----------|
-| **Intent Classification** | GPT-4o-mini via OpenRouter | Fast, cheap, accurate enough |
-| **Entity Extraction** | GPT-4o-mini via OpenRouter | Structured output, fast |
-| **Sentiment Analysis** | GPT-4o-mini via OpenRouter | Real-time, good accuracy |
-| **Main Agent Reasoning** | Claude 3.5 Sonnet via OpenRouter | Best reasoning, tool use |
-| **Response Generation** | Claude 3.5 Sonnet via OpenRouter | Natural, empathetic |
-| **Summarization** | GPT-4o-mini via OpenRouter | Cost-effective |
-| **Embeddings** | text-embedding-3-small | Good quality, low cost |
+| **Agent Reasoning** | google/gemini-3-flash-preview via OpenRouter | Fast inference, strong tool use, cost-effective |
+| **Response Generation** | google/gemini-3-flash-preview via OpenRouter | Natural, empathetic responses |
+| **Quick Classification** | google/gemini-2.5-flash via OpenRouter | Ultra-fast, very cost-effective |
+| **Sentiment Analysis** | google/gemini-2.5-flash via OpenRouter | Good accuracy, low latency |
+| **Summarization** | google/gemini-2.5-flash via OpenRouter | Efficient for summaries |
+| **Embeddings** | openai/text-embedding-3-small via OpenRouter | Good quality, low cost |
 | **Voice STT** | Deepgram (via VAPI) | Real-time, accurate |
 | **Voice TTS** | ElevenLabs (via VAPI) | Natural sounding |
 
@@ -1203,8 +1203,9 @@ interface TenantConfig {
 |---------|---------|----------------|
 | **OpenRouter** | LLM gateway | Needed |
 | **VAPI** | Voice AI | Needed |
-| **AeroAPI** | Flight data | ✅ Have |
-| **AviationStack** | Flight schedules | ✅ Have |
+| **AeroAPI** | Flight data (production) | Optional (using mock data for MVP) |
+| **AviationStack** | Flight schedules (production) | Optional (using mock data for MVP) |
+| **OpenFlights** | Static reference data | ✅ Free (public dataset) |
 | **Mem0** | Long-term memory | Needed |
 | **Langfuse** | LLM observability & cost tracking | Needed (or self-host) |
 | **Deepgram** | Speech-to-text | Via VAPI |
@@ -1214,24 +1215,39 @@ interface TenantConfig {
 
 ## Data Strategy
 
-### Real Data Sources
+Since we don't have access to tenant internal systems (CRM, booking systems, loyalty platforms), all data for Humoniq is either:
 
-| Data | Source | Usage |
-|------|--------|-------|
-| **Live Flight Status** | AeroAPI | Real-time status, delays |
-| **Flight Schedules** | AviationStack | Future flights |
-| **Airports** | OpenFlights dataset | Airport info |
-| **Airlines** | OpenFlights dataset | Airline info |
+1. **Static Reference Data** - Downloaded from free public datasets
+2. **Generated Mock Data** - Created using Faker and custom logic
+3. **Optional Real-Time APIs** - For production use when budget allows
 
-### Mock Data Generation
+### Static Reference Data (OpenFlights)
+
+| Data | Source | Records |
+|------|--------|---------|
+| **Airports** | OpenFlights dataset | ~5,000 |
+| **Airlines** | OpenFlights dataset | ~1,000 |
+| **Routes** | OpenFlights dataset | ~40,000 |
+| **Aircraft Types** | Manual curation | ~50 |
+
+### Generated Mock Data
 
 | Data | Generation Method |
 |------|-------------------|
+| **Customers** | Faker (names, emails, phones) |
 | **Bookings** | Faker + realistic patterns |
-| **Passengers** | Faker names, emails |
+| **Flights** | Generated from routes + schedules |
+| **Tickets/Support Cases** | Scenario-based generation |
 | **Pricing** | Algorithm based on route/date |
 | **Seat Maps** | Fixed aircraft configs |
-| **Loyalty Accounts** | Generated with tiers |
+| **Loyalty Accounts** | Generated with tier distribution |
+
+### Optional Production APIs
+
+| Data | Source | Usage |
+|------|--------|-------|
+| **Live Flight Status** | AeroAPI | Real-time status (when available) |
+| **Flight Schedules** | AviationStack | Future flights (when available) |
 
 ### Sample Tenants
 
@@ -1350,9 +1366,9 @@ docs/
 │   └── mem0.md                     # Memory service setup
 │
 └── 09-data/
-    ├── data-models.md              # TypeScript/Python models
-    ├── mock-data-generation.md     # Faker scripts
-    └── sample-scenarios.md         # Test conversation flows
+    ├── data-sources.md             # OpenFlights data, static reference data
+    ├── mock-generator.md           # Faker-based generators
+    └── sample-scenarios.md         # Pre-built demo scenarios
 ```
 
 ---

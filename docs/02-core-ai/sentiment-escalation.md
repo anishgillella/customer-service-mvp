@@ -76,7 +76,7 @@ async def analyze_sentiment(
 
     # Call LLM
     response = await llm.complete(
-        model="gpt-4o-mini",
+        model="google/gemini-2.5-flash",  # Fast model for real-time analysis
         messages=[
             {"role": "system", "content": "You are a sentiment analysis assistant."},
             {"role": "user", "content": SENTIMENT_ANALYSIS_PROMPT.format(
@@ -228,55 +228,17 @@ def calculate_trend(values: List[float]) -> str:
 
 ---
 
-## Frustration Indicators
+## Frustration Detection
 
-### Lexical Indicators
+> **Note:** Escalation detection has been updated to use LLM-only analysis for better accuracy. See [Escalation Detection](../07-escalation/escalation-detection.md) for the current implementation using unified context + sentiment analysis.
 
-Words and phrases that indicate frustration:
+### LLM-Based Detection
 
-```python
-FRUSTRATION_INDICATORS = {
-    'high': [
-        'ridiculous', 'unacceptable', 'terrible', 'worst', 'awful',
-        'hate', 'furious', 'angry', 'outraged', 'disgusted',
-        'sue', 'lawyer', 'legal', 'court', 'complaint',
-        'never again', 'done with', 'last time', 'fed up'
-    ],
-    'medium': [
-        'frustrated', 'disappointed', 'annoyed', 'upset', 'unhappy',
-        'not good enough', 'unimpressed', 'dissatisfied',
-        'this is wrong', 'not acceptable', 'poor service'
-    ],
-    'low': [
-        'concerned', 'confused', 'worried', 'not sure',
-        'could be better', 'bit disappointed'
-    ]
-}
-
-SATISFACTION_INDICATORS = {
-    'high': [
-        'perfect', 'excellent', 'amazing', 'fantastic', 'wonderful',
-        'thank you so much', 'really appreciate', 'great help',
-        'exactly what I needed', 'you saved me'
-    ],
-    'medium': [
-        'thank you', 'thanks', 'helpful', 'good', 'okay',
-        'that works', 'sounds good', 'fine'
-    ]
-}
-
-URGENCY_INDICATORS = {
-    'high': [
-        'emergency', 'urgent', 'immediately', 'right now',
-        'ASAP', 'as soon as possible', 'flight is in',
-        'leaving soon', 'can\'t wait', 'critical'
-    ],
-    'medium': [
-        'soon', 'quickly', 'today', 'this week',
-        'need to know', 'waiting for'
-    ]
-}
-```
+The LLM naturally detects frustration through:
+- **Tone and language** - Sarcasm, resignation, anger
+- **Context understanding** - Implicit frustration from repeated issues
+- **Trajectory analysis** - Sentiment declining over conversation
+- **Nuance** - Understanding "Oh, this is just great" as sarcasm
 
 ### Behavioral Indicators
 
@@ -335,143 +297,63 @@ def detect_behavioral_frustration(
 
 ## Escalation Triggers
 
-### Automatic Escalation Rules
+> **Note:** Escalation detection uses LLM-only analysis (no keyword matching). See [Escalation Detection](../07-escalation/escalation-detection.md) for the full implementation.
+
+### LLM-Based Escalation
+
+The LLM analyzes each message and returns a structured escalation recommendation:
 
 ```python
 @dataclass
-class EscalationRule:
-    name: str
-    condition: Callable[[ConversationContext], bool]
-    target: str  # 'complaints', 'vip', 'human'
-    priority: int
-    description: str
+class EscalationAnalysis:
+    """LLM analysis result for escalation detection."""
 
+    # Sentiment scores (0-1)
+    frustration: float
+    anger: float
+    urgency: float
+    satisfaction: float
 
-ESCALATION_RULES = [
-    # Rule 1: High sustained frustration
-    EscalationRule(
-        name="sustained_frustration",
-        condition=lambda ctx: (
-            ctx.sentiment.current_frustration > 0.8 and
-            ctx.sentiment.frustration_trend in ['increasing', 'stable'] and
-            ctx.sentiment.messages_at_high_frustration >= 2
-        ),
-        target="complaints",
-        priority=1,
-        description="Customer frustration is high and not decreasing"
-    ),
+    # Trajectory
+    sentiment_trend: str  # 'improving', 'stable', 'declining'
 
-    # Rule 2: Explicit complaint keywords
-    EscalationRule(
-        name="complaint_keywords",
-        condition=lambda ctx: any(
-            word in ctx.latest_message.content.lower()
-            for word in ['compensation', 'refund', 'sue', 'lawyer', 'complaint']
-        ),
-        target="complaints",
-        priority=2,
-        description="Customer mentioned compensation or legal action"
-    ),
+    # Context understanding
+    issue_complexity: str  # 'simple', 'moderate', 'complex', 'beyond_ai'
+    wants_human: bool
+    time_sensitive: bool
 
-    # Rule 3: VIP customer detected
-    EscalationRule(
-        name="vip_customer",
-        condition=lambda ctx: (
-            ctx.customer and
-            ctx.customer.loyalty_tier in ['gold', 'platinum'] and
-            ctx.current_agent != 'vip_concierge'
-        ),
-        target="vip",
-        priority=3,
-        description="Customer is a VIP loyalty member"
-    ),
+    # Recommendation
+    should_escalate: bool
+    escalation_type: str  # 'none', 'complaints_agent', 'vip_agent', 'human'
+    confidence: float
+    reasoning: str
+```
 
-    # Rule 4: Explicit human request
-    EscalationRule(
-        name="human_request",
-        condition=lambda ctx: any(
-            phrase in ctx.latest_message.content.lower()
-            for phrase in [
-                'speak to human', 'real person', 'talk to someone',
-                'manager', 'supervisor', 'not a bot'
-            ]
-        ),
-        target="human",
-        priority=0,  # Highest priority
-        description="Customer explicitly requested human agent"
-    ),
+### Escalation Guidelines
 
-    # Rule 5: Failed resolution attempts
-    EscalationRule(
-        name="failed_resolution",
-        condition=lambda ctx: (
-            ctx.failed_resolution_attempts >= 3 and
-            ctx.current_agent != 'human'
-        ),
-        target="human",
-        priority=1,
-        description="AI has failed to resolve after multiple attempts"
-    ),
+The LLM follows these guidelines when making recommendations:
 
-    # Rule 6: Legal language
-    EscalationRule(
-        name="legal_language",
-        condition=lambda ctx: any(
-            phrase in ctx.latest_message.content.lower()
-            for phrase in ['sue', 'court', 'lawyer', 'attorney', 'legal action']
-        ),
-        target="human",
-        priority=0,
-        description="Customer used legal/threat language"
-    ),
+| Escalate to | When |
+|-------------|------|
+| **Human** | Explicit request, legal threats, beyond AI capability, extremely upset |
+| **Complaints Agent** | Frustrated (not furious), compensation issues, declining sentiment |
+| **VIP Agent** | Gold/platinum tier, high-value booking (>$5000) |
+| **Continue AI** | Normal inquiry, satisfied/neutral, issue being handled |
 
-    # Rule 7: High-value booking with issue
-    EscalationRule(
-        name="high_value_issue",
-        condition=lambda ctx: (
-            ctx.current_booking and
-            ctx.current_booking.total_price > 5000 and
-            ctx.sentiment.current_frustration > 0.5
-        ),
-        target="vip",
-        priority=2,
-        description="High-value customer with an issue"
-    ),
+### Example LLM Analysis
 
-    # Rule 8: Increasing frustration trend
-    EscalationRule(
-        name="frustration_increasing",
-        condition=lambda ctx: (
-            ctx.sentiment.frustration_trend == 'increasing' and
-            ctx.sentiment.current_frustration > 0.6 and
-            len(ctx.sentiment.frustration_history) >= 3
-        ),
-        target="complaints",
-        priority=2,
-        description="Customer frustration is escalating"
+```python
+async def check_escalation(conversation: Conversation) -> EscalationAnalysis:
+    """Run LLM escalation analysis."""
+
+    response = await llm.chat.completions.create(
+        model="google/gemini-2.5-flash",  # Fast model for real-time
+        messages=[{"role": "user", "content": build_analysis_prompt(conversation)}],
+        response_format={"type": "json_object"},
+        temperature=0.1
     )
-]
 
-
-def check_escalation_triggers(context: ConversationContext) -> Optional[EscalationRule]:
-    """
-    Check if any escalation rules are triggered.
-    Returns the highest-priority triggered rule.
-    """
-    triggered = []
-
-    for rule in ESCALATION_RULES:
-        try:
-            if rule.condition(context):
-                triggered.append(rule)
-        except Exception as e:
-            logger.warning(f"Error checking rule {rule.name}: {e}")
-
-    if not triggered:
-        return None
-
-    # Return highest priority (lowest number)
-    return min(triggered, key=lambda r: r.priority)
+    return parse_escalation_response(response)
 ```
 
 ### Escalation Decision Flow
@@ -722,7 +604,7 @@ async def generate_ai_assessment(context: ConversationContext) -> dict:
     """
 
     response = await llm.complete(
-        model="claude-3-5-sonnet",
+        model="google/gemini-3-flash-preview",  # Primary model for detailed analysis
         messages=[{"role": "user", "content": prompt}]
     )
 
