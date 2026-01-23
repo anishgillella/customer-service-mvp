@@ -28,8 +28,8 @@ OPENROUTER_API_KEY=sk-or-v1-xxxxxxxxxxxxxxxxxxxx
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 
 # Default models
-DEFAULT_CHAT_MODEL=anthropic/claude-3.5-sonnet
-DEFAULT_FAST_MODEL=openai/gpt-4o-mini
+DEFAULT_CHAT_MODEL=google/gemini-3-flash-preview
+DEFAULT_FAST_MODEL=google/gemini-2.5-flash
 DEFAULT_EMBEDDING_MODEL=openai/text-embedding-3-small
 ```
 
@@ -47,7 +47,7 @@ class OpenRouterClient:
         self,
         api_key: str,
         base_url: str = "https://openrouter.ai/api/v1",
-        default_model: str = "anthropic/claude-3.5-sonnet"
+        default_model: str = "google/gemini-3-flash-preview"
     ):
         self.client = AsyncOpenAI(
             api_key=api_key,
@@ -82,11 +82,11 @@ openrouter = OpenRouterClient(
 
 | Use Case | Model | Reasoning |
 |----------|-------|-----------|
-| **Agent Reasoning** | `anthropic/claude-3.5-sonnet` | Best for complex reasoning and tool use |
-| **Response Generation** | `anthropic/claude-3.5-sonnet` | Natural, empathetic responses |
-| **Quick Classification** | `openai/gpt-4o-mini` | Fast, cost-effective |
-| **Sentiment Analysis** | `openai/gpt-4o-mini` | Good accuracy, low latency |
-| **Summarization** | `openai/gpt-4o-mini` | Efficient for summaries |
+| **Agent Reasoning** | `google/gemini-3-flash-preview` | Fast inference, strong tool use, cost-effective |
+| **Response Generation** | `google/gemini-3-flash-preview` | Natural, empathetic responses |
+| **Quick Classification** | `google/gemini-2.5-flash` | Ultra-fast, very cost-effective |
+| **Sentiment Analysis** | `google/gemini-2.5-flash` | Good accuracy, low latency |
+| **Summarization** | `google/gemini-2.5-flash` | Efficient for summaries |
 | **Embeddings** | `openai/text-embedding-3-small` | Good quality, low cost |
 
 ### Model Configuration
@@ -96,13 +96,13 @@ openrouter = OpenRouterClient(
 class ModelConfig:
     """Configuration for different model uses."""
 
-    # Primary models
-    agent_model: str = "anthropic/claude-3.5-sonnet"
+    # Primary models (Google Gemini via OpenRouter)
+    agent_model: str = "google/gemini-3-flash-preview"
     agent_temperature: float = 0.7
     agent_max_tokens: int = 1000
 
     # Fast tasks
-    fast_model: str = "openai/gpt-4o-mini"
+    fast_model: str = "google/gemini-2.5-flash"
     fast_temperature: float = 0.3
     fast_max_tokens: int = 500
 
@@ -112,8 +112,8 @@ class ModelConfig:
 
     # Fallbacks
     fallback_models: List[str] = field(default_factory=lambda: [
-        "openai/gpt-4o",
-        "anthropic/claude-3-opus"
+        "google/gemini-2.5-flash",
+        "anthropic/claude-3.5-sonnet"
     ])
 ```
 
@@ -332,18 +332,19 @@ class UsageTracker:
     ) -> Decimal:
         """Calculate cost based on model pricing."""
 
-        # Pricing per 1M tokens (as of 2024)
+        # Pricing per 1M tokens (via OpenRouter)
+        # Note: Check OpenRouter for current pricing
         PRICING = {
+            "google/gemini-3-flash-preview": {
+                "input": 0.10,
+                "output": 0.40
+            },
+            "google/gemini-2.5-flash": {
+                "input": 0.075,
+                "output": 0.30
+            },
             "anthropic/claude-3.5-sonnet": {
                 "input": 3.00,
-                "output": 15.00
-            },
-            "openai/gpt-4o-mini": {
-                "input": 0.15,
-                "output": 0.60
-            },
-            "openai/gpt-4o": {
-                "input": 5.00,
                 "output": 15.00
             }
         }
