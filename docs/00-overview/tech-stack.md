@@ -97,10 +97,11 @@ The technology choices prioritize:
 
 | Use Case | Model | Rationale |
 |----------|-------|-----------|
-| Main agent reasoning | Claude 3.5 Sonnet | Best reasoning, tool use |
-| Response generation | Claude 3.5 Sonnet | Natural, empathetic |
-| Quick classification | GPT-4o-mini | Fast, cost-effective |
-| Embeddings | text-embedding-3-small | Good quality, low cost |
+| Agent reasoning | google/gemini-3-flash-preview | Fast inference, strong tool use, cost-effective |
+| Response generation | google/gemini-3-flash-preview | Natural, empathetic responses |
+| Quick classification | google/gemini-2.5-flash | Ultra-fast, very cost-effective |
+| Sentiment analysis | google/gemini-2.5-flash | Good accuracy, low latency |
+| Embeddings | openai/text-embedding-3-small | Good quality, low cost |
 
 ### Memory
 
@@ -177,10 +178,12 @@ For development and testing, we use a zero-cost stack. For production, consider 
 
 ### Flight Data
 
-| Service | Purpose | API Key Status |
-|---------|---------|----------------|
-| **AeroAPI (FlightAware)** | Real-time flight status | Available |
-| **AviationStack** | Flight schedules, airport data | Available |
+| Service | Purpose | Status |
+|---------|---------|--------|
+| **OpenFlights** | Static reference data (airports, airlines, routes) | ✅ Free public dataset |
+| **Mock Generator** | Bookings, customers, flights for demos | ✅ Faker-based |
+| **AeroAPI (FlightAware)** | Real-time flight status | Optional (production) |
+| **AviationStack** | Flight schedules, airport data | Optional (production) |
 
 ### Notifications
 

@@ -161,22 +161,24 @@ All agents have access to the **same tools**. The difference is in:
 When a new conversation starts, the system determines which agent should handle it:
 
 ```python
-def select_initial_agent(customer: Customer, message: Message, tenant: Tenant) -> Agent:
+async def select_initial_agent(customer: Customer, message: Message, tenant: Tenant) -> Agent:
     """
     Select the initial agent for a new conversation.
+    Uses LLM-based analysis for sentiment and complaint detection.
     """
 
     # Check for VIP status
     if is_vip_customer(customer):
         return VIPConciergeAgent(tenant)
 
-    # Analyze initial message for frustration
-    sentiment = analyze_sentiment(message.content)
-    if sentiment.frustration > tenant.config.escalation.frustrationThreshold:
+    # Use LLM to analyze initial message for frustration/complaints
+    # This catches nuance that keyword matching misses (sarcasm, implicit frustration)
+    analysis = await escalation_analyzer.analyze_initial_message(message, customer)
+
+    if analysis.frustration > tenant.config.escalation.frustrationThreshold:
         return ComplaintsAgent(tenant)
 
-    # Check for complaint keywords in first message
-    if contains_complaint_indicators(message.content):
+    if analysis.customer_intent in ['complaint', 'demand', 'threat']:
         return ComplaintsAgent(tenant)
 
     # Default to main support
@@ -202,17 +204,15 @@ def is_vip_customer(customer: Customer) -> bool:
     return False
 
 
-def contains_complaint_indicators(text: str) -> bool:
+async def analyze_for_complaints(text: str, context: ConversationContext) -> bool:
     """
-    Check if message contains strong complaint indicators.
+    Use LLM to detect if message indicates complaint/frustration.
+    See escalation-detection.md for full implementation.
     """
-    indicators = [
-        'ridiculous', 'unacceptable', 'terrible', 'worst',
-        'compensation', 'refund', 'sue', 'lawyer', 'legal',
-        'complaint', 'manager', 'supervisor'
-    ]
-    text_lower = text.lower()
-    return any(indicator in text_lower for indicator in indicators)
+    # LLM analyzes sentiment and context to detect complaints
+    # More accurate than keyword matching - catches sarcasm, implicit frustration
+    analysis = await escalation_analyzer.analyze(context)
+    return analysis.customer_intent in ['complaint', 'demand', 'threat']
 ```
 
 ### VIP Detection Criteria
@@ -698,7 +698,7 @@ class OrchestrationConfig:
     vip_routing_enabled: bool = True
     vip_tiers: List[str] = field(default_factory=lambda: ['gold', 'platinum'])
 
-    # Sentiment thresholds
+    # Sentiment thresholds (used by LLM escalation analysis)
     frustration_threshold: float = 0.7
     frustration_handoff_threshold: float = 0.8
 
@@ -706,10 +706,9 @@ class OrchestrationConfig:
     max_resolution_attempts: int = 3
     allow_agent_handoff: bool = True
 
-    # Escalation
-    auto_escalate_keywords: List[str] = field(default_factory=lambda: [
-        'lawyer', 'sue', 'legal', 'supervisor', 'manager'
-    ])
+    # Escalation (LLM-based, see escalation-detection.md)
+    escalation_model: str = "google/gemini-2.5-flash"
+    escalation_confidence_threshold: float = 0.8
 
     # Timeouts
     response_timeout_seconds: int = 30
