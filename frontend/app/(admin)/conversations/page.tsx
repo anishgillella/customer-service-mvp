@@ -707,6 +707,24 @@ export default function ConversationsPage() {
                 frustrationLevel={state.frustrationLevel}
                 conversationId={state.conversationId}
                 onVoiceTranscript={handleVoiceTranscript}
+                customerPhone={currentCustomerDetails?.phone}
+                customerName={currentCustomerDetails?.name}
+                bookingPnr={currentBookingPnr}
+                tenantId={user?.tenantId}
+                onOutboundCallStart={(callId) => {
+                  setActiveCallId(callId);
+                  setState((prev) => ({
+                    ...prev,
+                    messages: [
+                      ...prev.messages,
+                      {
+                        role: "system" as const,
+                        content: `Calling ${currentCustomerDetails?.name || "customer"} on their phone...`,
+                        timestamp: new Date().toISOString(),
+                      },
+                    ],
+                  }));
+                }}
               />
             </div>
 

@@ -461,4 +461,103 @@ export const voiceApi = {
     }>("/api/v1/vapi/health"),
 };
 
+// Email Conversation API
+export interface EmailMessage {
+  id: string;
+  role: "customer" | "agent";
+  content: string;
+  agent_type?: string;
+  created_at?: string;
+}
+
+export interface EmailConversation {
+  conversation_id: string;
+  status: string;
+  channel: string;
+  recipient_email?: string;
+  subject?: string;
+  customer?: {
+    id?: string;
+    name?: string;
+    email?: string;
+  };
+  messages: EmailMessage[];
+  created_at?: string;
+}
+
+export interface EmailConversationListItem {
+  id: string;
+  status: string;
+  recipient_email?: string;
+  subject?: string;
+  customer_name?: string;
+  created_at?: string;
+  message_count: number;
+}
+
+export const emailApi = {
+  // Start a new email conversation
+  startConversation: (data: {
+    recipient_email: string;
+    initial_prompt: string;
+    tenant_id: string;
+    customer_name?: string;
+  }) =>
+    apiRequest<{
+      conversation_id: string;
+      status: string;
+      recipient_email: string;
+      subject: string;
+      ai_message: string;
+      email_sent: boolean;
+      email_id?: string;
+      created_at: string;
+    }>("/api/v1/email/conversations/start", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  // Send a customer reply
+  sendReply: (conversationId: string, replyContent: string) =>
+    apiRequest<{
+      conversation_id: string;
+      customer_message: string;
+      ai_response: string;
+      email_sent: boolean;
+      email_id?: string;
+      subject: string;
+    }>(`/api/v1/email/conversations/${conversationId}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ reply_content: replyContent }),
+    }),
+
+  // Get a conversation with messages
+  getConversation: (conversationId: string) =>
+    apiRequest<EmailConversation>(`/api/v1/email/conversations/${conversationId}`),
+
+  // List email conversations
+  listConversations: (tenantId: string, limit = 20) =>
+    apiRequest<EmailConversationListItem[]>(
+      `/api/v1/email/conversations?tenant_id=${tenantId}&limit=${limit}`
+    ),
+
+  // End a conversation
+  endConversation: (conversationId: string) =>
+    apiRequest<{
+      conversation_id: string;
+      status: string;
+      ended_at: string;
+    }>(`/api/v1/email/conversations/${conversationId}/end`, {
+      method: "POST",
+    }),
+
+  // Health check
+  health: () =>
+    apiRequest<{
+      status: string;
+      resend_configured: boolean;
+      poller_running: boolean;
+    }>("/api/v1/email/health"),
+};
+
 export { ApiError };

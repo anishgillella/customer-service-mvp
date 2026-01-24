@@ -17,6 +17,12 @@ interface ChatContainerProps {
   frustrationLevel?: number;
   conversationId?: string;
   onVoiceTranscript?: (role: "user" | "assistant", text: string) => void;
+  // Customer info for voice calls
+  customerPhone?: string | null;
+  customerName?: string | null;
+  bookingPnr?: string | null;
+  tenantId?: string;
+  onOutboundCallStart?: (callId: string) => void;
 }
 
 const agentLabels: Record<string, string> = {
@@ -33,6 +39,11 @@ export function ChatContainer({
   frustrationLevel = 0,
   conversationId,
   onVoiceTranscript,
+  customerPhone,
+  customerName,
+  bookingPnr,
+  tenantId,
+  onOutboundCallStart,
 }: ChatContainerProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const [isVoiceCallActive, setIsVoiceCallActive] = React.useState(false);
@@ -73,6 +84,11 @@ export function ChatContainer({
               onTranscript={onVoiceTranscript}
               onCallStart={handleVoiceCallStart}
               onCallEnd={handleVoiceCallEnd}
+              onOutboundCallStart={onOutboundCallStart}
+              customerPhone={customerPhone}
+              customerName={customerName}
+              bookingPnr={bookingPnr}
+              tenantId={tenantId}
             />
 
             {currentAgent && (

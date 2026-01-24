@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Humoniq Widget Demo</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 40px 20px;
+      line-height: 1.6;
+    }
+    h1 {
+      color: #0066cc;
+    }
+    .demo-content {
+      background: #f8f9fa;
+      padding: 20px;
+      border-radius: 8px;
+      margin: 20px 0;
+    }
+    code {
+      background: #e9ecef;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+    pre {
+      background: #1a1a2e;
+      color: #e9ecef;
+      padding: 20px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>Humoniq Chat Widget Demo</h1>
+
+  <div class="demo-content">
+    <h2>About</h2>
+    <p>
+      This page demonstrates the Humoniq embeddable chat widget.
+      Look for the chat button in the bottom-right corner!
+    </p>
+  </div>
+
+  <div class="demo-content">
+    <h2>Integration</h2>
+    <p>To add this widget to your website, include the following code:</p>
+    <pre><code>&lt;script&gt;
+  window.humoniqSettings = {
+    tenantId: "your-tenant-id",
+    apiUrl: "https://your-api.humoniq.ai",
+    position: "bottom-right",
+    theme: {
+      primaryColor: "#0066cc",
+      headerText: "Support Chat"
+    }
+  };
+&lt;/script&gt;
+&lt;script src="https://cdn.humoniq.ai/widget.js"&gt;&lt;/script&gt;</code></pre>
+  </div>
+
+  <div class="demo-content">
+    <h2>Configuration Options</h2>
+    <ul>
+      <li><code>tenantId</code> - Your unique tenant identifier (required)</li>
+      <li><code>apiUrl</code> - API endpoint URL (optional, defaults to production)</li>
+      <li><code>position</code> - Widget position: "bottom-right" or "bottom-left"</li>
+      <li><code>theme.primaryColor</code> - Main color for the widget</li>
+      <li><code>theme.headerText</code> - Text shown in the header</li>
+      <li><code>visitorId</code> - Optional ID for returning visitors</li>
+    </ul>
+  </div>
+
+  <!-- Widget Configuration -->
+  <script>
+    window.humoniqSettings = {
+      tenantId: "demo-tenant",
+      apiUrl: "http://localhost:8000",
+      position: "bottom-right",
+      theme: {
+        primaryColor: "#0066cc",
+        headerText: "SkyWay Support"
+      }
+    };
+  </script>
+
+  <!-- Widget Script (use dist/widget.js after building) -->
+  <script type="module">
+    // For development, import directly
+    import './dist/widget.js';
+  </script>
+</body>
+</html>
