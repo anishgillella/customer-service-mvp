@@ -300,8 +300,18 @@ def setup_router() -> MessageRouter:
     except ImportError:
         logger.warning("SMS handler not available")
 
-    # Future: register other handlers
-    # from app.channels.chat import get_chat_handler
-    # from app.channels.email import get_email_handler
+    # Register chat handler
+    try:
+        from app.channels.chat import get_chat_handler
+        router.register_handler(get_chat_handler())
+    except ImportError:
+        logger.warning("Chat handler not available")
+
+    # Register email handler
+    try:
+        from app.channels.email import get_email_handler
+        router.register_handler(get_email_handler())
+    except ImportError:
+        logger.warning("Email handler not available")
 
     return router

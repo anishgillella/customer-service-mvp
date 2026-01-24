@@ -85,11 +85,15 @@ class Settings(BaseSettings):
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
 
-    # Gmail Email Integration
+    # Gmail Email Integration (optional - for OAuth-based Gmail)
     gmail_client_id: str = ""
     gmail_client_secret: str = ""
     gmail_refresh_token: str = ""
     gmail_address: str = ""
+
+    # Resend Email Integration (simpler alternative)
+    resend_api_key: str = ""
+    resend_from_email: str = "onboarding@resend.dev"  # Use your domain in production
 
 
 @lru_cache
