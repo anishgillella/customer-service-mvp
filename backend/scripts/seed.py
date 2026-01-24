@@ -5,6 +5,7 @@ Run with: python -m scripts.seed
 """
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,9 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.core.security import hash_password
 from app.models import Tenant, TenantStatus, TenantType, User, UserRole
+
+# Demo password - override with SEED_ADMIN_PASSWORD env var
+DEMO_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "DemoPass123!")
 
 
 async def seed():
@@ -83,7 +87,7 @@ async def seed():
             user = User(
                 tenant_id=tenant.id,
                 email="admin@skyway.example.com",
-                password_hash=hash_password("Admin123!"),  # Default password
+                password_hash=hash_password(DEMO_PASSWORD),
                 name="Admin User",
                 role=UserRole.ADMIN,
                 is_active=True,
@@ -91,14 +95,14 @@ async def seed():
             )
             session.add(user)
             print(f"Created admin user: {user.email}")
-            print("  Password: Admin123!")
+            print(f"  Password: {DEMO_PASSWORD}")
 
         await session.commit()
 
     print("\nSeed completed!")
     print("\nYou can now log in with:")
     print("  Email: admin@skyway.example.com")
-    print("  Password: Admin123!")
+    print(f"  Password: {DEMO_PASSWORD}")
 
 
 if __name__ == "__main__":
