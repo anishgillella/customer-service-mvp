@@ -191,6 +191,12 @@ async def list_conversations(
     result = await session.execute(query)
     conversations = result.scalars().all()
 
+    def _get_enum_value(val):
+        """Extract value from enum or return string as-is."""
+        if val is None:
+            return None
+        return val.value if hasattr(val, 'value') else str(val)
+
     items = []
     for conv in conversations:
         # Get last message preview
@@ -202,9 +208,9 @@ async def list_conversations(
 
         items.append(ConversationListItem(
             id=str(conv.id),
-            status=conv.status.value if conv.status else "active",
-            channel=conv.channel.value if conv.channel else "chat",
-            current_agent=conv.current_agent.value if conv.current_agent else None,
+            status=_get_enum_value(conv.status) or "active",
+            channel=_get_enum_value(conv.channel) or "chat",
+            current_agent=_get_enum_value(conv.current_agent),
             started_at=conv.started_at,
             ended_at=conv.ended_at,
             message_count=len(conv.messages),
@@ -223,6 +229,8 @@ async def get_conversation_history(
     """
     Get full conversation history with all messages.
     """
+    from app.schemas.conversation import CustomerDetails
+
     result = await session.execute(
         select(Conversation)
         .where(Conversation.id == uuid.UUID(conversation_id))
@@ -236,15 +244,40 @@ async def get_conversation_history(
             detail=f"Conversation {conversation_id} not found",
         )
 
+    def _get_enum_value(val):
+        """Extract value from enum or return string as-is."""
+        if val is None:
+            return None
+        return val.value if hasattr(val, 'value') else str(val)
+
+    # Fetch customer details if available
+    customer_details = None
+    if conversation.customer_id:
+        customer_result = await session.execute(
+            select(Customer).where(Customer.id == conversation.customer_id)
+        )
+        customer = customer_result.scalar_one_or_none()
+        if customer:
+            customer_name = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
+            customer_details = CustomerDetails(
+                id=str(customer.id),
+                name=customer_name or None,
+                email=customer.email,
+                phone=customer.phone,
+                loyalty_tier=customer.loyalty_tier,
+                loyalty_number=customer.loyalty_id,
+                is_vip=customer.loyalty_tier in ["platinum", "diamond"] if customer.loyalty_tier else False,
+            )
+
     # Sort messages by created_at
     sorted_messages = sorted(conversation.messages, key=lambda m: m.created_at)
 
     messages = [
         MessageHistoryItem(
             id=str(msg.id),
-            role=msg.role.value if msg.role else "agent",
+            role=_get_enum_value(msg.role) or "agent",
             content=msg.content,
-            agent_type=msg.agent_type.value if msg.agent_type else None,
+            agent_type=_get_enum_value(msg.agent_type),
             created_at=msg.created_at,
             tools_called=msg.tools_called,
             frustration_score=msg.frustration_score,
@@ -252,16 +285,20 @@ async def get_conversation_history(
         for msg in sorted_messages
     ]
 
+    metadata = conversation.conversation_metadata or {}
+
     return ConversationHistoryResponse(
         conversation_id=str(conversation.id),
-        status=conversation.status.value if conversation.status else "active",
-        channel=conversation.channel.value if conversation.channel else "chat",
-        current_agent=conversation.current_agent.value if conversation.current_agent else None,
+        status=_get_enum_value(conversation.status) or "active",
+        channel=_get_enum_value(conversation.channel) or "chat",
+        current_agent=_get_enum_value(conversation.current_agent),
         started_at=conversation.started_at,
         ended_at=conversation.ended_at,
-        customer_name=conversation.conversation_metadata.get("customer_name") if conversation.conversation_metadata else None,
+        customer_name=metadata.get("customer_name"),
+        customer=customer_details,
+        booking_pnr=metadata.get("booking_pnr"),
         messages=messages,
-        metadata=conversation.conversation_metadata or {},
+        metadata=metadata,
     )
 
 
@@ -303,11 +340,15 @@ async def send_message(
         customer_name = db_conv.conversation_metadata.get("customer_name") if db_conv.conversation_metadata else None
         customer = CustomerInfo(name=customer_name) if customer_name else None
 
+        # Extract channel value (handle both enum and string)
+        channel_val = db_conv.channel
+        if channel_val and hasattr(channel_val, 'value'):
+            channel_val = channel_val.value
         state = await orchestrator.start_conversation(
             conversation_id=conversation_id,
             tenant=tenant,
             customer=customer,
-            channel=db_conv.channel.value if db_conv.channel else "chat",
+            channel=channel_val or "chat",
         )
 
     # Get database conversation
@@ -436,13 +477,19 @@ async def get_conversation(
                 detail=f"Conversation {conversation_id} not found",
             )
 
+        def _get_enum_value(val):
+            """Extract value from enum or return string as-is."""
+            if val is None:
+                return None
+            return val.value if hasattr(val, 'value') else str(val)
+
         metadata = db_conv.conversation_metadata or {}
         frustration_history = metadata.get("frustration_history", [])
         current_frustration = frustration_history[-1] if frustration_history else 0.0
 
         return ConversationStateResponse(
             conversation_id=conversation_id,
-            current_agent=db_conv.current_agent.value if db_conv.current_agent else "main_support",
+            current_agent=_get_enum_value(db_conv.current_agent) or "main_support",
             message_count=len(db_conv.messages),
             frustration_level=current_frustration,
             frustration_trend="stable",
@@ -587,4 +634,152 @@ async def update_booking(
         "status": "updated",
         "conversation_id": conversation_id,
         "booking_pnr": booking_pnr,
+    }
+
+
+@router.delete("/{conversation_id}", status_code=status.HTTP_200_OK)
+async def delete_conversation(
+    conversation_id: str,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Delete a conversation and all its messages.
+
+    This performs a hard delete. Analytics/tracking data is preserved
+    in a summary before deletion for reporting purposes.
+    """
+    from app.models.message import Message
+
+    # Get conversation with messages for tracking
+    result = await session.execute(
+        select(Conversation)
+        .where(Conversation.id == uuid.UUID(conversation_id))
+        .options(selectinload(Conversation.messages))
+    )
+    db_conv = result.scalar_one_or_none()
+
+    if db_conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Conversation {conversation_id} not found",
+        )
+
+    # Capture analytics before deletion
+    message_count = len(db_conv.messages)
+    metadata = db_conv.conversation_metadata or {}
+    agent_switches = len(metadata.get("agent_switches", []))
+    customer_name = metadata.get("customer_name")
+    channel = db_conv.channel.value if hasattr(db_conv.channel, 'value') else str(db_conv.channel) if db_conv.channel else "chat"
+
+    logger.info(
+        f"Deleting conversation {conversation_id}: "
+        f"customer={customer_name}, messages={message_count}, "
+        f"channel={channel}, switches={agent_switches}"
+    )
+
+    # Delete messages first (foreign key constraint)
+    await session.execute(
+        Message.__table__.delete().where(Message.conversation_id == uuid.UUID(conversation_id))
+    )
+
+    # Delete conversation
+    await session.delete(db_conv)
+    await session.commit()
+
+    # Clean up orchestrator state if exists
+    orchestrator = get_orchestrator()
+    orchestrator.end_conversation(conversation_id)
+
+    return {
+        "status": "deleted",
+        "conversation_id": conversation_id,
+        "deleted_messages": message_count,
+        "analytics": {
+            "customer_name": customer_name,
+            "channel": channel,
+            "message_count": message_count,
+            "agent_switches": agent_switches,
+        },
+    }
+
+
+@router.put("/{conversation_id}/customer")
+async def update_conversation_customer(
+    conversation_id: str,
+    customer_update: dict,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Update customer details for an existing conversation.
+
+    Allows updating name, email, phone, loyalty tier after conversation started.
+    Updates both the customer record and conversation metadata.
+    """
+    # Get conversation
+    result = await session.execute(
+        select(Conversation).where(Conversation.id == uuid.UUID(conversation_id))
+    )
+    db_conv = result.scalar_one_or_none()
+
+    if db_conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Conversation {conversation_id} not found",
+        )
+
+    # Update customer record if exists
+    if db_conv.customer_id:
+        customer_result = await session.execute(
+            select(Customer).where(Customer.id == db_conv.customer_id)
+        )
+        customer = customer_result.scalar_one_or_none()
+
+        if customer:
+            if "name" in customer_update:
+                name_parts = customer_update["name"].split(" ", 1)
+                customer.first_name = name_parts[0] if name_parts else None
+                customer.last_name = name_parts[1] if len(name_parts) > 1 else None
+            if "email" in customer_update:
+                customer.email = customer_update["email"]
+            if "phone" in customer_update:
+                customer.phone = customer_update["phone"]
+            if "loyalty_tier" in customer_update:
+                customer.loyalty_tier = customer_update["loyalty_tier"]
+
+    # Update conversation metadata
+    metadata = dict(db_conv.conversation_metadata) if db_conv.conversation_metadata else {}
+
+    if "name" in customer_update:
+        metadata["customer_name"] = customer_update["name"]
+    if "booking_pnr" in customer_update:
+        metadata["booking_pnr"] = customer_update["booking_pnr"]
+
+    db_conv.conversation_metadata = metadata
+
+    await session.commit()
+
+    # Update orchestrator state
+    orchestrator = get_orchestrator()
+    state = orchestrator.get_conversation_state(conversation_id)
+    if state:
+        customer_info = CustomerInfo(
+            name=customer_update.get("name"),
+            email=customer_update.get("email"),
+            phone=customer_update.get("phone"),
+            loyalty_tier=customer_update.get("loyalty_tier"),
+            is_vip=customer_update.get("loyalty_tier") in ["platinum", "diamond"],
+        )
+        orchestrator.update_customer(conversation_id, customer_info)
+
+        if "booking_pnr" in customer_update:
+            orchestrator.update_booking(conversation_id, customer_update["booking_pnr"])
+
+    logger.info(
+        f"Updated customer for conversation {conversation_id}: {customer_update}"
+    )
+
+    return {
+        "status": "updated",
+        "conversation_id": conversation_id,
+        "customer": customer_update,
     }

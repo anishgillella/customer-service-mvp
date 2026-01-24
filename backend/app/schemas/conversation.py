@@ -126,6 +126,18 @@ class MessageHistoryItem(BaseModel):
         from_attributes = True
 
 
+class CustomerDetails(BaseModel):
+    """Full customer details for editing."""
+
+    id: str | None = None
+    name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    loyalty_tier: str | None = None
+    loyalty_number: str | None = None
+    is_vip: bool = False
+
+
 class ConversationHistoryResponse(BaseModel):
     """Full conversation with message history."""
 
@@ -136,5 +148,7 @@ class ConversationHistoryResponse(BaseModel):
     started_at: datetime
     ended_at: datetime | None = None
     customer_name: str | None = None
+    customer: CustomerDetails | None = None
+    booking_pnr: str | None = None
     messages: list[MessageHistoryItem]
     metadata: dict[str, Any] = Field(default_factory=dict)

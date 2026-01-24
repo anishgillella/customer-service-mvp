@@ -5,8 +5,10 @@ import { ChatContainer } from "@/components/chat";
 import { ChatMessageProps } from "@/components/chat/chat-message";
 import {
   conversationsApi,
+  voiceApi,
   MessageResponse,
   ConversationListItem,
+  CustomerDetails,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -22,6 +24,12 @@ import {
   Clock,
   User,
   ChevronRight,
+  Trash2,
+  Pencil,
+  X,
+  Save,
+  Phone,
+  PhoneOutgoing,
 } from "lucide-react";
 
 interface ConversationState {
@@ -57,6 +65,23 @@ export default function ConversationsPage() {
 
   const [bookingPnr, setBookingPnr] = React.useState("");
   const [showNewConversation, setShowNewConversation] = React.useState(false);
+  const [showEditPanel, setShowEditPanel] = React.useState(false);
+  const [editingCustomer, setEditingCustomer] = React.useState({
+    name: "",
+    email: "",
+    phone: "",
+    loyaltyTier: "",
+    bookingPnr: "",
+  });
+  const [deleteConfirmId, setDeleteConfirmId] = React.useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [isCallingCustomer, setIsCallingCustomer] = React.useState(false);
+  const [activeCallId, setActiveCallId] = React.useState<string | null>(null);
+
+  // Store current conversation's customer details and booking PNR
+  const [currentCustomerDetails, setCurrentCustomerDetails] = React.useState<CustomerDetails | null>(null);
+  const [currentBookingPnr, setCurrentBookingPnr] = React.useState<string | null>(null);
 
   // Load conversation list
   const loadConversations = React.useCallback(async () => {
@@ -99,6 +124,10 @@ export default function ConversationsPage() {
         frustrationLevel: 0,
         isLoading: false,
       });
+
+      // Store customer details and booking PNR for editing
+      setCurrentCustomerDetails(history.customer || null);
+      setCurrentBookingPnr(history.booking_pnr || null);
 
       setShowNewConversation(false);
     } catch (error) {
@@ -249,6 +278,129 @@ export default function ConversationsPage() {
     });
     setBookingPnr("");
     setShowNewConversation(true);
+    setShowEditPanel(false);
+  };
+
+  // Delete conversation
+  const deleteConversation = async (conversationId: string) => {
+    setIsDeleting(true);
+    try {
+      const result = await conversationsApi.delete(conversationId);
+      console.log("Deleted conversation:", result.analytics);
+
+      // Refresh list
+      await loadConversations();
+
+      // Clear current conversation if it was deleted
+      if (state.conversationId === conversationId) {
+        setState({
+          conversationId: null,
+          currentAgent: "main_support",
+          messages: [],
+          frustrationLevel: 0,
+          isLoading: false,
+        });
+      }
+
+      setDeleteConfirmId(null);
+    } catch (error) {
+      console.error("Failed to delete conversation:", error);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  // Open edit panel for current conversation
+  const openEditPanel = () => {
+    // Use stored customer details from conversation history
+    setEditingCustomer({
+      name: currentCustomerDetails?.name || "",
+      email: currentCustomerDetails?.email || "",
+      phone: currentCustomerDetails?.phone || "",
+      loyaltyTier: currentCustomerDetails?.loyalty_tier || "",
+      bookingPnr: currentBookingPnr || "",
+    });
+    setShowEditPanel(true);
+  };
+
+  // Save customer updates
+  const saveCustomerUpdates = async () => {
+    if (!state.conversationId) return;
+
+    setIsSaving(true);
+    try {
+      await conversationsApi.updateConversationCustomer(state.conversationId, {
+        name: editingCustomer.name || undefined,
+        email: editingCustomer.email || undefined,
+        phone: editingCustomer.phone || undefined,
+        loyalty_tier: editingCustomer.loyaltyTier || undefined,
+        booking_pnr: editingCustomer.bookingPnr || undefined,
+      });
+
+      // Update stored customer details so edit panel shows correct values next time
+      setCurrentCustomerDetails({
+        id: currentCustomerDetails?.id || null,
+        name: editingCustomer.name || null,
+        email: editingCustomer.email || null,
+        phone: editingCustomer.phone || null,
+        loyalty_tier: editingCustomer.loyaltyTier || null,
+        loyalty_number: currentCustomerDetails?.loyalty_number || null,
+        is_vip: ["platinum", "diamond"].includes(editingCustomer.loyaltyTier),
+      });
+      setCurrentBookingPnr(editingCustomer.bookingPnr || null);
+
+      // Refresh list to show updated name
+      await loadConversations();
+      setShowEditPanel(false);
+    } catch (error) {
+      console.error("Failed to update customer:", error);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Initiate outbound call to customer
+  const initiateOutboundCall = async () => {
+    const phoneNumber = currentCustomerDetails?.phone || editingCustomer.phone;
+    if (!phoneNumber) {
+      alert("Customer phone number is required to make a call");
+      return;
+    }
+
+    setIsCallingCustomer(true);
+    try {
+      const result = await voiceApi.initiateOutboundCall({
+        phone_number: phoneNumber,
+        reason: "proactive_support",
+        context: {
+          customer_name: currentCustomerDetails?.name || editingCustomer.name || undefined,
+          booking_pnr: currentBookingPnr || editingCustomer.bookingPnr || undefined,
+          airline: "SkyWay Airlines",
+        },
+        tenant_id: user?.tenantId,
+      });
+
+      setActiveCallId(result.call_id);
+      console.log("Outbound call initiated:", result);
+
+      // Add system message to chat
+      setState((prev) => ({
+        ...prev,
+        messages: [
+          ...prev.messages,
+          {
+            role: "system" as const,
+            content: `📞 Outbound call initiated to ${phoneNumber}`,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      }));
+    } catch (error) {
+      console.error("Failed to initiate outbound call:", error);
+      alert("Failed to initiate call. Make sure VAPI phone number is configured.");
+    } finally {
+      setIsCallingCustomer(false);
+    }
   };
 
   // Handle voice call transcripts
@@ -323,51 +475,110 @@ export default function ConversationsPage() {
               )}
 
               {conversationList.map((conv) => (
-                <button
+                <div
                   key={conv.id}
-                  onClick={() => loadConversationHistory(conv.id)}
-                  className={`w-full text-left p-3 rounded-lg border transition-colors hover:bg-accent ${
+                  className={`relative group p-3 rounded-lg border transition-colors hover:bg-accent ${
                     state.conversationId === conv.id
                       ? "bg-accent border-primary"
                       : "border-transparent"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <User className="h-3 w-3 text-muted-foreground shrink-0" />
-                        <span className="font-medium text-sm truncate">
-                          {conv.customer_name || "Anonymous"}
-                        </span>
+                  {/* Delete confirmation overlay */}
+                  {deleteConfirmId === conv.id && (
+                    <div className="absolute inset-0 bg-background/95 rounded-lg flex flex-col items-center justify-center z-10 p-2">
+                      <p className="text-xs text-center mb-2">Delete this conversation?</p>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => deleteConversation(conv.id)}
+                          disabled={isDeleting}
+                          className="h-7 text-xs"
+                        >
+                          {isDeleting ? "..." : "Delete"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDeleteConfirmId(null)}
+                          disabled={isDeleting}
+                          className="h-7 text-xs"
+                        >
+                          Cancel
+                        </Button>
                       </div>
-                      {conv.last_message_preview && (
-                        <p className="text-xs text-muted-foreground mt-1 truncate">
-                          {conv.last_message_preview}
-                        </p>
-                      )}
                     </div>
-                    <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                  )}
+
+                  <button
+                    onClick={() => loadConversationHistory(conv.id)}
+                    className="w-full text-left"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <User className="h-3 w-3 text-muted-foreground shrink-0" />
+                          <span className="font-medium text-sm truncate">
+                            {conv.customer_name || "Anonymous"}
+                          </span>
+                        </div>
+                        {conv.last_message_preview && (
+                          <p className="text-xs text-muted-foreground mt-1 truncate">
+                            {conv.last_message_preview}
+                          </p>
+                        )}
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                    </div>
+                    <div className="flex items-center justify-between mt-2">
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Clock className="h-3 w-3" />
+                        {formatTime(conv.started_at)}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Badge
+                          variant={
+                            conv.status === "active" ? "default" : "secondary"
+                          }
+                          className="text-xs px-1.5 py-0"
+                        >
+                          {conv.status}
+                        </Badge>
+                        <Badge variant="outline" className="text-xs px-1.5 py-0">
+                          {conv.message_count}
+                        </Badge>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Action buttons - show on hover */}
+                  <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-6 w-6"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        await loadConversationHistory(conv.id);
+                        // Need to wait a tick for state to update
+                        setTimeout(() => openEditPanel(), 100);
+                      }}
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-6 w-6 text-destructive hover:text-destructive"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteConfirmId(conv.id);
+                      }}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
                   </div>
-                  <div className="flex items-center justify-between mt-2">
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Clock className="h-3 w-3" />
-                      {formatTime(conv.started_at)}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Badge
-                        variant={
-                          conv.status === "active" ? "default" : "secondary"
-                        }
-                        className="text-xs px-1.5 py-0"
-                      >
-                        {conv.status}
-                      </Badge>
-                      <Badge variant="outline" className="text-xs px-1.5 py-0">
-                        {conv.message_count}
-                      </Badge>
-                    </div>
-                  </div>
-                </button>
+                </div>
               ))}
             </div>
           </ScrollArea>
@@ -485,16 +696,191 @@ export default function ConversationsPage() {
             </CardContent>
           </Card>
         ) : state.conversationId ? (
-          // Chat Interface
-          <ChatContainer
-            messages={state.messages}
-            onSendMessage={sendMessage}
-            isLoading={state.isLoading}
-            currentAgent={state.currentAgent}
-            frustrationLevel={state.frustrationLevel}
-            conversationId={state.conversationId}
-            onVoiceTranscript={handleVoiceTranscript}
-          />
+          // Chat Interface with Edit Panel
+          <div className="flex-1 flex gap-4">
+            <div className="flex-1 min-w-0">
+              <ChatContainer
+                messages={state.messages}
+                onSendMessage={sendMessage}
+                isLoading={state.isLoading}
+                currentAgent={state.currentAgent}
+                frustrationLevel={state.frustrationLevel}
+                conversationId={state.conversationId}
+                onVoiceTranscript={handleVoiceTranscript}
+              />
+            </div>
+
+            {/* Edit Panel */}
+            {showEditPanel && (
+              <Card className="w-72 shrink-0">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-sm">Edit Customer</CardTitle>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-6 w-6"
+                      onClick={() => setShowEditPanel(false)}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-name" className="text-xs">Name</Label>
+                    <Input
+                      id="edit-name"
+                      placeholder="Customer name"
+                      value={editingCustomer.name}
+                      onChange={(e) =>
+                        setEditingCustomer((prev) => ({
+                          ...prev,
+                          name: e.target.value,
+                        }))
+                      }
+                      className="h-8 text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-email" className="text-xs">Email</Label>
+                    <Input
+                      id="edit-email"
+                      type="email"
+                      placeholder="customer@example.com"
+                      value={editingCustomer.email}
+                      onChange={(e) =>
+                        setEditingCustomer((prev) => ({
+                          ...prev,
+                          email: e.target.value,
+                        }))
+                      }
+                      className="h-8 text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-phone" className="text-xs">Phone</Label>
+                    <Input
+                      id="edit-phone"
+                      placeholder="+1 234 567 8900"
+                      value={editingCustomer.phone}
+                      onChange={(e) =>
+                        setEditingCustomer((prev) => ({
+                          ...prev,
+                          phone: e.target.value,
+                        }))
+                      }
+                      className="h-8 text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-loyalty" className="text-xs">Loyalty Tier</Label>
+                    <select
+                      id="edit-loyalty"
+                      className="flex h-8 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                      value={editingCustomer.loyaltyTier}
+                      onChange={(e) =>
+                        setEditingCustomer((prev) => ({
+                          ...prev,
+                          loyaltyTier: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">None</option>
+                      <option value="bronze">Bronze</option>
+                      <option value="silver">Silver</option>
+                      <option value="gold">Gold</option>
+                      <option value="platinum">Platinum</option>
+                      <option value="diamond">Diamond</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-pnr" className="text-xs">Booking PNR</Label>
+                    <Input
+                      id="edit-pnr"
+                      placeholder="ABC123"
+                      value={editingCustomer.bookingPnr}
+                      onChange={(e) =>
+                        setEditingCustomer((prev) => ({
+                          ...prev,
+                          bookingPnr: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      className="h-8 text-sm"
+                    />
+                  </div>
+
+                  <div className="flex gap-2 pt-2">
+                    <Button
+                      className="flex-1"
+                      size="sm"
+                      onClick={saveCustomerUpdates}
+                      disabled={isSaving}
+                    >
+                      <Save className="h-3 w-3 mr-1" />
+                      {isSaving ? "Saving..." : "Save"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowEditPanel(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+
+                  {/* Outbound Call Button */}
+                  <div className="pt-4 border-t">
+                    <Button
+                      className="w-full"
+                      size="sm"
+                      variant={activeCallId ? "destructive" : "secondary"}
+                      onClick={initiateOutboundCall}
+                      disabled={isCallingCustomer || !editingCustomer.phone}
+                    >
+                      {isCallingCustomer ? (
+                        <>
+                          <PhoneOutgoing className="h-3 w-3 mr-1 animate-pulse" />
+                          Calling...
+                        </>
+                      ) : activeCallId ? (
+                        <>
+                          <Phone className="h-3 w-3 mr-1" />
+                          Call Active
+                        </>
+                      ) : (
+                        <>
+                          <Phone className="h-3 w-3 mr-1" />
+                          Call Customer
+                        </>
+                      )}
+                    </Button>
+                    {!editingCustomer.phone && (
+                      <p className="text-xs text-muted-foreground mt-1 text-center">
+                        Add phone number to enable calling
+                      </p>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Edit button when panel is hidden */}
+            {!showEditPanel && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-10 w-10 shrink-0"
+                onClick={() => openEditPanel()}
+              >
+                <Pencil className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
         ) : (
           // Empty State - Select a conversation
           <Card className="flex-1 flex items-center justify-center">

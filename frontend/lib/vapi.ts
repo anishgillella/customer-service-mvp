@@ -22,6 +22,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const VAPI_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPI_PUBLIC_KEY || "";
 const VAPI_ASSISTANT_ID = process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID || "";
 
+// Debug logging
+if (typeof window !== "undefined") {
+  console.log("[VAPI Config] Public Key:", VAPI_PUBLIC_KEY ? `${VAPI_PUBLIC_KEY.slice(0, 8)}...` : "NOT SET");
+  console.log("[VAPI Config] Assistant ID:", VAPI_ASSISTANT_ID || "NOT SET");
+}
+
 export interface VapiMessage {
   type: "transcript" | "function-call" | "hang" | "speech-start" | "speech-end";
   role?: "user" | "assistant";
@@ -120,11 +126,13 @@ export function useVapi(options: UseVapiOptions = {}): UseVapiReturn {
       onMessage?.(message);
     });
 
-    vapi.on("error", (err: Error) => {
-      console.error("VAPI error:", err);
-      setError(err);
+    vapi.on("error", (err: unknown) => {
+      // Log full error details
+      console.error("VAPI error details:", JSON.stringify(err, null, 2));
+      const errorObj = err instanceof Error ? err : new Error(JSON.stringify(err));
+      setError(errorObj);
       setIsConnecting(false);
-      onError?.(err);
+      onError?.(errorObj);
     });
 
     return () => {
@@ -149,10 +157,17 @@ export function useVapi(options: UseVapiOptions = {}): UseVapiReturn {
       setTranscript([]);
 
       try {
+        console.log("[VAPI] Starting call with assistant:", assistantId);
         await vapiRef.current.start(assistantId, assistantOverrides);
       } catch (err) {
+        console.error("[VAPI] Start call error:", err);
         setIsConnecting(false);
-        setError(err instanceof Error ? err : new Error(String(err)));
+        const errorMessage = err instanceof Error
+          ? err.message
+          : typeof err === 'object'
+            ? JSON.stringify(err)
+            : String(err);
+        setError(new Error(`Failed to start call: ${errorMessage}`));
       }
     },
     [assistantId]

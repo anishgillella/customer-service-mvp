@@ -540,6 +540,7 @@ class VoiceChannelHandler(ChannelHandler):
             phone_number=phone_number,
             squad_id=settings.vapi_squad_id or None,
             assistant_id=settings.vapi_main_assistant_id if not settings.vapi_squad_id else None,
+            phone_number_id=settings.vapi_phone_number_id or None,
             customer_data=context_data,
             assistant_overrides={"firstMessage": first_message} if first_message else None,
         )
