@@ -4,17 +4,22 @@ All settings are loaded from environment variables.
 """
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Find the root .env file (shared between backend and frontend)
+_root_dir = Path(__file__).parent.parent.parent.parent  # backend/app/core -> root
+_env_file = _root_dir / ".env"
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_env_file) if _env_file.exists() else ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -61,12 +66,30 @@ class Settings(BaseSettings):
 
     # External services (optional - will be used in later phases)
     openrouter_api_key: str = ""
-    vapi_api_key: str = ""
     mem0_api_key: str = ""
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
+
+    # VAPI Voice Integration
+    vapi_api_key: str = ""
+    vapi_phone_number_id: str = ""
+    vapi_webhook_secret: str = ""
+    vapi_main_assistant_id: str = ""
+    vapi_complaints_assistant_id: str = ""
+    vapi_vip_assistant_id: str = ""
+    vapi_squad_id: str = ""
+    webhook_base_url: str = "http://localhost:8000"  # Your server's public URL
+
+    # Twilio SMS Integration
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
+    twilio_phone_number: str = ""
+
+    # Gmail Email Integration
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    gmail_address: str = ""
 
 
 @lru_cache
