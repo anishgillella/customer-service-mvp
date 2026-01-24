@@ -4,6 +4,7 @@ import * as React from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChatMessage, ChatMessageProps } from "./chat-message";
 import { ChatInput } from "./chat-input";
+import { VoiceCallButton } from "./voice-call-button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MessageSquare, Activity } from "lucide-react";
@@ -15,6 +16,7 @@ interface ChatContainerProps {
   currentAgent?: string;
   frustrationLevel?: number;
   conversationId?: string;
+  onVoiceTranscript?: (role: "user" | "assistant", text: string) => void;
 }
 
 const agentLabels: Record<string, string> = {
@@ -30,14 +32,24 @@ export function ChatContainer({
   currentAgent,
   frustrationLevel = 0,
   conversationId,
+  onVoiceTranscript,
 }: ChatContainerProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [isVoiceCallActive, setIsVoiceCallActive] = React.useState(false);
 
   React.useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
+
+  const handleVoiceCallStart = React.useCallback(() => {
+    setIsVoiceCallActive(true);
+  }, []);
+
+  const handleVoiceCallEnd = React.useCallback(() => {
+    setIsVoiceCallActive(false);
+  }, []);
 
   return (
     <Card className="flex flex-col h-[600px]">
@@ -48,8 +60,21 @@ export function ChatContainer({
             <CardTitle className="text-lg">
               {conversationId ? `Conversation` : "New Conversation"}
             </CardTitle>
+            {isVoiceCallActive && (
+              <Badge variant="default" className="bg-green-500 animate-pulse">
+                Voice Call Active
+              </Badge>
+            )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            {/* Voice Call Button */}
+            <VoiceCallButton
+              size="sm"
+              onTranscript={onVoiceTranscript}
+              onCallStart={handleVoiceCallStart}
+              onCallEnd={handleVoiceCallEnd}
+            />
+
             {currentAgent && (
               <Badge variant="outline">
                 {agentLabels[currentAgent] || currentAgent}

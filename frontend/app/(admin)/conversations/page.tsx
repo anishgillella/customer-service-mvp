@@ -251,6 +251,24 @@ export default function ConversationsPage() {
     setShowNewConversation(true);
   };
 
+  // Handle voice call transcripts
+  const handleVoiceTranscript = React.useCallback(
+    (role: "user" | "assistant", text: string) => {
+      const message: ChatMessageProps = {
+        role: role === "user" ? "customer" : "agent",
+        content: text,
+        agentType: role === "assistant" ? state.currentAgent : undefined,
+        timestamp: new Date().toISOString(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        messages: [...prev.messages, message],
+      }));
+    },
+    [state.currentAgent]
+  );
+
   const formatTime = (dateString: string) => {
     const date = new Date(dateString);
     const now = new Date();
@@ -475,6 +493,7 @@ export default function ConversationsPage() {
             currentAgent={state.currentAgent}
             frustrationLevel={state.frustrationLevel}
             conversationId={state.conversationId}
+            onVoiceTranscript={handleVoiceTranscript}
           />
         ) : (
           // Empty State - Select a conversation
