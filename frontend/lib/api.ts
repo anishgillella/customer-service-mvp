@@ -435,11 +435,21 @@ export const voiceApi = {
   getCallStatus: (callId: string) =>
     apiRequest<{
       status: string;
+      is_active: boolean;
       call_id: string;
       conversation_id?: string;
       customer_phone?: string;
       current_agent?: string;
-      data?: Record<string, unknown>;
+      started_at?: string;
+      transcript_length?: number;
+      transcript?: string | Array<{ role: string; content: string; timestamp: string }>;
+      summary?: string;
+      outcome?: string;
+      key_topics?: string[];
+      recording_url?: string;
+      duration_seconds?: number;
+      ended_reason?: string;
+      cost?: number;
     }>(`/api/v1/vapi/calls/${callId}`),
 
   // End a call
@@ -558,6 +568,111 @@ export const emailApi = {
       resend_configured: boolean;
       poller_running: boolean;
     }>("/api/v1/email/health"),
+};
+
+// Communications Center API
+export interface Communication {
+  id: string;
+  channel: "voice" | "chat" | "email" | "sms";
+  status: "active" | "waiting" | "resolved" | "escalated" | "abandoned";
+  customer: {
+    id: string | null;
+    name: string | null;
+    email: string | null;
+    phone: string | null;
+  } | null;
+  started_at: string | null;
+  ended_at: string | null;
+  duration_seconds: number | null;
+  summary: string | null;
+  current_agent: string | null;
+  // Voice-specific
+  recording_url?: string;
+  ended_reason?: string;
+  has_transcript?: boolean;
+  // Email-specific
+  subject?: string;
+  recipient_email?: string;
+}
+
+export interface CommunicationDetail extends Communication {
+  channel_session_id: string | null;
+  resolution_summary: string | null;
+  resolved_by: string | null;
+  satisfaction_score: number | null;
+  feedback_text: string | null;
+  messages: Array<{
+    id: string;
+    role: "customer" | "agent" | "system";
+    content: string;
+    agent_type: string | null;
+    created_at: string | null;
+    sentiment_score: number | null;
+    frustration_score: number | null;
+  }>;
+  metadata: Record<string, unknown>;
+  // Voice-specific
+  transcript?: string;
+  cost?: number;
+  outcome?: string;
+  key_topics?: string[];
+}
+
+export interface CommunicationListResponse {
+  communications: Communication[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export const communicationsApi = {
+  // List communications with filtering
+  list: (params: {
+    tenant_id: string;
+    channel?: "all" | "voice" | "chat" | "email" | "sms";
+    customer_id?: string;
+    status?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const searchParams = new URLSearchParams();
+    searchParams.set("tenant_id", params.tenant_id);
+    if (params.channel && params.channel !== "all") {
+      searchParams.set("channel", params.channel);
+    }
+    if (params.customer_id) searchParams.set("customer_id", params.customer_id);
+    if (params.status) searchParams.set("status", params.status);
+    if (params.search) searchParams.set("search", params.search);
+    if (params.limit) searchParams.set("limit", params.limit.toString());
+    if (params.offset) searchParams.set("offset", params.offset.toString());
+
+    return apiRequest<CommunicationListResponse>(
+      `/api/v1/communications?${searchParams.toString()}`
+    );
+  },
+
+  // Get communication details
+  get: (communicationId: string) =>
+    apiRequest<CommunicationDetail>(`/api/v1/communications/${communicationId}`),
+
+  // Get customer communication history
+  getCustomerHistory: (customerId: string, tenantId: string, limit = 20) =>
+    apiRequest<Communication[]>(
+      `/api/v1/communications/customer/${customerId}/history?tenant_id=${tenantId}&limit=${limit}`
+    ),
+
+  // Get statistics
+  getStats: (tenantId: string) =>
+    apiRequest<{
+      by_channel: {
+        voice: number;
+        chat: number;
+        email: number;
+        sms: number;
+      };
+      total: number;
+    }>(`/api/v1/communications/stats/summary?tenant_id=${tenantId}`),
 };
 
 export { ApiError };

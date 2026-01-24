@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     vapi_squad_id: str = ""
     webhook_base_url: str = "http://localhost:8000"  # Your server's public URL
 
+    # Multi-tenant settings
+    # Default tenant ID (UUID) for inbound calls when tenant cannot be determined
+    # Set this to your tenant's UUID from the database
+    default_tenant_id: str = ""
+
     # Twilio SMS Integration
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""

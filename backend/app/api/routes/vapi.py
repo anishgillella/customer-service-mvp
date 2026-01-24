@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from app.channels.voice import get_voice_handler
 from app.integrations.vapi import get_vapi_client
+from app.integrations.openrouter import get_openrouter_client
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,14 @@ async def initiate_outbound_call(
             "phone_number": phone_number,
         }
 
+    except ValueError as e:
+        # Validation errors (phone number format, missing config)
+        logger.warning(f"Outbound call validation error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
     except Exception as e:
         logger.exception(f"Failed to initiate outbound call: {e}")
         raise HTTPException(
@@ -149,6 +158,7 @@ async def get_call_status(call_id: str) -> dict[str, Any]:
     Get the status of a call.
 
     Returns call context if still active, or fetches from VAPI if ended.
+    Used by frontend to poll for call status changes.
     """
     voice_handler = get_voice_handler()
     context = voice_handler.get_call_context(call_id)
@@ -156,29 +166,86 @@ async def get_call_status(call_id: str) -> dict[str, Any]:
     if context:
         return {
             "status": "active",
+            "is_active": True,
             "call_id": context.call_id,
             "conversation_id": context.conversation_id,
             "customer_phone": context.customer_phone,
             "current_agent": context.current_agent,
             "started_at": context.started_at.isoformat(),
             "transcript_length": len(context.transcript),
+            "transcript": context.transcript,  # Include transcript for real-time updates
         }
 
-    # Try to get from VAPI API
+    # Try to get from VAPI API - call may have ended
     vapi_client = get_vapi_client()
     try:
         call_data = await vapi_client.get_call(call_id)
+        vapi_status = call_data.get("status", "unknown")
+
+        # Log full response for debugging
+        logger.info(f"VAPI call data for {call_id}: status={vapi_status}")
+        logger.info(f"  - transcript: {bool(call_data.get('transcript'))}")
+        logger.info(f"  - summary: {call_data.get('summary')}")
+        logger.info(f"  - duration: {call_data.get('durationSeconds')}")
+        logger.info(f"  - recording: {bool(call_data.get('recordingUrl'))}")
+
+        # Check if call is ended
+        is_ended = vapi_status in ("ended", "failed", "busy", "no-answer")
+
+        # Get transcript
+        transcript = call_data.get("transcript", "")
+
+        # VAPI may store summary in 'analysis' field
+        summary = call_data.get("summary") or call_data.get("analysis", {}).get("summary")
+        outcome = None
+        key_topics = []
+
+        # Generate summary using Gemini 2.5 Flash if call ended with transcript but no summary
+        if is_ended and transcript and not summary:
+            try:
+                logger.info(f"Generating summary for call {call_id} using Gemini 2.5 Flash")
+                llm_client = get_openrouter_client()
+
+                # Get customer name from call data if available
+                customer_name = call_data.get("customer", {}).get("name")
+
+                summary_result = await llm_client.generate_call_summary(
+                    transcript=transcript,
+                    customer_name=customer_name,
+                    call_type="airline customer service",
+                )
+
+                summary = summary_result.get("summary", "")
+                outcome = summary_result.get("outcome", "unknown")
+                key_topics = summary_result.get("key_topics", [])
+
+                logger.info(f"Generated summary for call {call_id}: {summary[:100]}...")
+
+            except Exception as e:
+                logger.error(f"Failed to generate summary for call {call_id}: {e}")
+
         return {
-            "status": call_data.get("status", "unknown"),
+            "status": vapi_status,
+            "is_active": not is_ended,
             "call_id": call_id,
-            "data": call_data,
+            "ended_reason": call_data.get("endedReason"),
+            "duration_seconds": call_data.get("durationSeconds"),
+            "transcript": transcript,
+            "summary": summary,
+            "outcome": outcome,
+            "key_topics": key_topics,
+            "recording_url": call_data.get("recordingUrl"),
+            "cost": call_data.get("cost"),
         }
     except Exception as e:
         logger.warning(f"Failed to get call from VAPI: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Call {call_id} not found",
-        )
+        # If we can't find the call, assume it's ended
+        return {
+            "status": "ended",
+            "is_active": False,
+            "call_id": call_id,
+            "ended_reason": "unknown",
+        }
 
 
 @router.post("/calls/{call_id}/end")

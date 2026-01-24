@@ -15,6 +15,7 @@ import {
   Ticket,
   BarChart3,
   Mail,
+  Radio,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ import { useAuth } from "@/lib/auth";
 const navigation = [
   { name: "Dashboard", href: "/dashboard" as const, icon: LayoutDashboard },
   { name: "Conversations", href: "/conversations" as const, icon: MessageSquare },
+  { name: "Communications", href: "/communications" as const, icon: Radio },
   { name: "Email", href: "/email" as const, icon: Mail },
   { name: "Tickets", href: "/tickets" as const, icon: Ticket },
   { name: "Customers", href: "/customers" as const, icon: Users },
