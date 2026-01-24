@@ -19,7 +19,7 @@ from app.core.security import hash_password
 from app.models import Tenant, TenantStatus, TenantType, User, UserRole
 
 # Demo password - override with SEED_ADMIN_PASSWORD env var
-DEMO_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "DemoPass123!")
+DEMO_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "Gillellaanish@123")
 
 
 async def seed():
@@ -75,7 +75,7 @@ async def seed():
         # Check if admin user already exists
         result = await session.execute(
             select(User).where(
-                User.tenant_id == tenant.id, User.email == "admin@skyway.example.com"
+                User.tenant_id == tenant.id, User.email == "anish@gmail.com"
             )
         )
         user = result.scalar_one_or_none()
@@ -86,9 +86,9 @@ async def seed():
             # Create admin user
             user = User(
                 tenant_id=tenant.id,
-                email="admin@skyway.example.com",
+                email="anish@gmail.com",
                 password_hash=hash_password(DEMO_PASSWORD),
-                name="Admin User",
+                name="Anish Gillella",
                 role=UserRole.ADMIN,
                 is_active=True,
                 email_verified=True,
@@ -101,7 +101,7 @@ async def seed():
 
     print("\nSeed completed!")
     print("\nYou can now log in with:")
-    print("  Email: admin@skyway.example.com")
+    print("  Email: anish@gmail.com")
     print(f"  Password: {DEMO_PASSWORD}")
 
 
