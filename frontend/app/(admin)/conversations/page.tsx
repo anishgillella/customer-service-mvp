@@ -725,6 +725,9 @@ export default function ConversationsPage() {
                     ],
                   }));
                 }}
+                onOutboundCallEnd={() => {
+                  setActiveCallId(null);
+                }}
               />
             </div>
 

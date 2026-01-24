@@ -14,10 +14,19 @@ import { cn } from "@/lib/utils";
 import { VoiceCallOptionsDialog } from "./voice-call-options-dialog";
 import { voiceApi } from "@/lib/api";
 
+interface CallEndData {
+  transcript?: string;
+  summary?: string;
+  outcome?: string;
+  key_topics?: string[];
+  duration?: number;
+  recording_url?: string;
+}
+
 interface VoiceCallButtonProps {
   onTranscript?: (role: "user" | "assistant", text: string) => void;
   onCallStart?: () => void;
-  onCallEnd?: () => void;
+  onCallEnd?: (callData?: CallEndData) => void;
   onOutboundCallStart?: (callId: string) => void;
   className?: string;
   size?: "default" | "sm" | "lg" | "icon";
@@ -42,6 +51,8 @@ export function VoiceCallButton({
   const [showOptionsDialog, setShowOptionsDialog] = React.useState(false);
   const [isCallingPhone, setIsCallingPhone] = React.useState(false);
   const [outboundCallId, setOutboundCallId] = React.useState<string | null>(null);
+  const [outboundCallStatus, setOutboundCallStatus] = React.useState<string>("calling");
+  const pollingIntervalRef = React.useRef<NodeJS.Timeout | null>(null);
 
   const handleMessage = React.useCallback(
     (message: VapiMessage) => {
@@ -69,8 +80,76 @@ export function VoiceCallButton({
   } = useVapi({
     onMessage: handleMessage,
     onCallStart,
-    onCallEnd,
+    onCallEnd: () => onCallEnd?.(),
   });
+
+  // Poll for outbound call status
+  React.useEffect(() => {
+    if (!outboundCallId) {
+      // Clear polling when no outbound call
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+        pollingIntervalRef.current = null;
+      }
+      return;
+    }
+
+    // Poll every 2 seconds
+    const pollCallStatus = async () => {
+      try {
+        const status = await voiceApi.getCallStatus(outboundCallId);
+        setOutboundCallStatus(status.status);
+
+        // Check if call ended
+        if (!status.is_active) {
+          console.log("Outbound call ended:", status);
+
+          // Clear polling
+          if (pollingIntervalRef.current) {
+            clearInterval(pollingIntervalRef.current);
+            pollingIntervalRef.current = null;
+          }
+
+          // Clear outbound call state
+          setOutboundCallId(null);
+          setOutboundCallStatus("calling");
+
+          // Notify parent with call data including AI-generated summary
+          onCallEnd?.({
+            transcript: typeof status.transcript === 'string' ? status.transcript : JSON.stringify(status.transcript),
+            summary: status.summary,
+            outcome: status.outcome,
+            key_topics: status.key_topics,
+            duration: status.duration_seconds,
+            recording_url: status.recording_url,
+          });
+        }
+      } catch (error) {
+        console.error("Failed to poll call status:", error);
+        // If polling fails repeatedly, assume call ended
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+        setOutboundCallId(null);
+        setOutboundCallStatus("calling");
+        onCallEnd?.();
+      }
+    };
+
+    // Start polling immediately
+    pollCallStatus();
+
+    // Then poll every 2 seconds
+    pollingIntervalRef.current = setInterval(pollCallStatus, 2000);
+
+    return () => {
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+        pollingIntervalRef.current = null;
+      }
+    };
+  }, [outboundCallId, onCallEnd]);
 
   // Handle browser call selection
   const handleSelectBrowser = React.useCallback(() => {
@@ -106,15 +185,24 @@ export function VoiceCallButton({
   }, [customerPhone, customerName, bookingPnr, tenantId, onOutboundCallStart, onCallStart]);
 
   // Handle button click - show options dialog
-  const handleClick = React.useCallback(() => {
+  const handleClick = React.useCallback(async () => {
     if (isCallActive) {
       stop();
     } else if (outboundCallId) {
       // End outbound call
-      voiceApi.endCall(outboundCallId).then(() => {
-        setOutboundCallId(null);
-        onCallEnd?.();
-      }).catch(console.error);
+      try {
+        await voiceApi.endCall(outboundCallId);
+      } catch (error) {
+        console.error("Error ending call (may already be ended):", error);
+      }
+      // Always clear state, whether end succeeded or call was already ended
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+        pollingIntervalRef.current = null;
+      }
+      setOutboundCallId(null);
+      setOutboundCallStatus("calling");
+      onCallEnd?.();
     } else {
       setShowOptionsDialog(true);
     }
@@ -172,6 +260,16 @@ export function VoiceCallButton({
 
   // Outbound call in progress
   if (outboundCallId) {
+    // Determine status message
+    const statusMessages: Record<string, string> = {
+      calling: `Calling ${customerName || "customer"}...`,
+      ringing: `Ringing ${customerName || "customer"}...`,
+      "in-progress": `In call with ${customerName || "customer"}`,
+      active: `In call with ${customerName || "customer"}`,
+      queued: "Call queued...",
+    };
+    const statusMessage = statusMessages[outboundCallStatus] || `Call ${outboundCallStatus}`;
+
     return (
       <div className={cn("flex items-center gap-2", className)}>
         <Button
@@ -183,7 +281,7 @@ export function VoiceCallButton({
           {size !== "icon" && <span className="ml-2">End Call</span>}
         </Button>
         <span className="text-xs text-muted-foreground animate-pulse">
-          Calling {customerName || "customer"}...
+          {statusMessage}
         </span>
       </div>
     );

@@ -416,7 +416,7 @@ class VAPIClient:
             assistant_id: Assistant to use (or squad_id)
             squad_id: Squad to use (or assistant_id)
             phone_number_id: VAPI phone number ID to call from
-            customer_data: Customer context data
+            customer_data: Customer context data (name goes to customer, rest to variableValues)
             assistant_overrides: Override assistant settings
 
         Returns:
@@ -427,8 +427,18 @@ class VAPIClient:
 
         client = await self._get_client()
 
+        # Build customer object - VAPI only accepts: number, name, extension
+        customer = {"number": phone_number}
+
+        # Extract customer name if provided (VAPI accepts 'name' in customer object)
+        if customer_data:
+            if "customer_name" in customer_data:
+                customer["name"] = customer_data["customer_name"]
+            elif "name" in customer_data:
+                customer["name"] = customer_data["name"]
+
         body: dict[str, Any] = {
-            "customer": {"number": phone_number},
+            "customer": customer,
         }
 
         if phone_number_id:
@@ -437,12 +447,25 @@ class VAPIClient:
             body["assistantId"] = assistant_id
         if squad_id:
             body["squadId"] = squad_id
-        if customer_data:
-            body["customer"].update(customer_data)
-        if assistant_overrides:
-            body["assistantOverrides"] = assistant_overrides
+
+        # Put context data in assistantOverrides.variableValues (not in customer object)
+        if customer_data or assistant_overrides:
+            overrides = assistant_overrides.copy() if assistant_overrides else {}
+
+            # Add context as variable values that the assistant can use
+            if customer_data:
+                variable_values = overrides.get("variableValues", {})
+                for key, value in customer_data.items():
+                    if key not in ("customer_name", "name"):  # Already handled above
+                        variable_values[key] = value
+                if variable_values:
+                    overrides["variableValues"] = variable_values
+
+            if overrides:
+                body["assistantOverrides"] = overrides
 
         try:
+            logger.info(f"Starting outbound call with body: {body}")
             response = await client.post("/call", json=body)
             response.raise_for_status()
             data = response.json()
@@ -450,9 +473,18 @@ class VAPIClient:
             return data
 
         except httpx.HTTPStatusError as e:
-            error_body = e.response.json() if e.response.content else {}
+            error_body = {}
+            try:
+                error_body = e.response.json() if e.response.content else {}
+            except Exception:
+                error_body = {"raw": e.response.text}
+
+            logger.error(f"VAPI outbound call failed: {e.response.status_code}")
+            logger.error(f"VAPI error response: {error_body}")
+            logger.error(f"Request body was: {body}")
+
             raise VAPIError(
-                f"Failed to start call: {e.response.status_code}",
+                f"Failed to start call: {e.response.status_code} - {error_body}",
                 status_code=e.response.status_code,
                 response=error_body,
             ) from e
@@ -482,6 +514,23 @@ class VAPIClient:
             return response.json()
 
         except httpx.HTTPStatusError as e:
+            # If call is already ended or not found, return gracefully
+            if e.response.status_code in (400, 404):
+                # Try to get call status to return current state
+                try:
+                    call_data = await self.get_call(call_id)
+                    return {
+                        "status": call_data.get("status", "ended"),
+                        "already_ended": True,
+                        "call_id": call_id,
+                    }
+                except Exception:
+                    return {
+                        "status": "ended",
+                        "already_ended": True,
+                        "call_id": call_id,
+                    }
+
             raise VAPIError(
                 f"Failed to end call: {e.response.status_code}",
                 status_code=e.response.status_code,

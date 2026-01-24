@@ -190,12 +190,19 @@ class VoiceChannelHandler(ChannelHandler):
         if call_id in self._active_calls:
             return self._active_calls[call_id]
 
-        # Create new context
+        # Create new context (for inbound calls or if context wasn't stored)
         customer = call_data.get("customer", {})
         phone_number = customer.get("number", "")
 
-        # Default tenant for now (in production, derive from phone number/assistant)
-        tenant_id = settings.vapi_squad_id or "default"
+        # Use default_tenant_id from settings (should be a valid UUID)
+        # This is used for inbound calls where tenant cannot be derived
+        tenant_id = settings.default_tenant_id
+        if not tenant_id:
+            logger.warning(
+                f"No default_tenant_id configured for inbound call {call_id}. "
+                "Set DEFAULT_TENANT_ID in environment to enable database storage."
+            )
+            tenant_id = "no-tenant-configured"
 
         context = CallContext(
             call_id=call_id,
@@ -211,7 +218,7 @@ class VoiceChannelHandler(ChannelHandler):
         )
 
         self._active_calls[call_id] = context
-        logger.info(f"Created call context for {call_id}")
+        logger.info(f"Created call context for {call_id} with tenant_id={tenant_id}")
         return context
 
     def get_call_context(self, call_id: str) -> CallContext | None:
@@ -444,28 +451,80 @@ class VoiceChannelHandler(ChannelHandler):
         # Extract call data
         call_record = {
             "call_id": call_id,
-            "started_at": report.get("startedAt"),
-            "ended_at": report.get("endedAt"),
-            "duration_seconds": report.get("durationSeconds"),
+            "startedAt": report.get("startedAt"),
+            "endedAt": report.get("endedAt"),
+            "durationSeconds": report.get("durationSeconds"),
             "cost": report.get("cost"),
-            "ended_reason": report.get("endedReason"),
+            "endedReason": report.get("endedReason"),
             "transcript": report.get("transcript"),
             "summary": report.get("summary"),
-            "recording_url": report.get("recordingUrl"),
+            "recordingUrl": report.get("recordingUrl"),
+            "call": call_data,
         }
 
         logger.info(
-            f"Call {call_id} ended: {call_record['duration_seconds']}s, "
-            f"reason={call_record['ended_reason']}, cost=${call_record.get('cost', 0)}"
+            f"Call {call_id} ended: {call_record['durationSeconds']}s, "
+            f"reason={call_record['endedReason']}, cost=${call_record.get('cost', 0)}"
         )
 
-        # Clean up context
+        # Clean up context and get call context data
         context = self.end_call(call_id)
 
-        # In production, save to database and track analytics
-        # await self._save_call_record(call_record, context)
+        # Save call to database
+        await self._save_call_to_database(call_id, call_record, context)
 
         return {"status": "processed"}
+
+    async def _save_call_to_database(
+        self,
+        call_id: str,
+        call_data: dict[str, Any],
+        context: CallContext | None,
+    ) -> None:
+        """
+        Save call data to database for communication history.
+
+        Args:
+            call_id: VAPI call ID
+            call_data: Call data from end-of-call report
+            context: Call context with transcript history
+        """
+        try:
+            from app.core.database import async_session_maker
+            from app.services.communication import get_communication_service
+
+            # Determine tenant_id
+            tenant_id = context.tenant_id if context else "default"
+
+            # Build context data from call context
+            context_data = {}
+            if context:
+                context_data = {
+                    "customer_phone": context.customer_phone,
+                    "customer_name": context.customer_name,
+                    "customer_id": context.customer_id,
+                    "current_agent": context.current_agent,
+                    "transcript": context.transcript,  # List of transcript entries
+                    "conversation_id": context.conversation_id,
+                }
+
+            # Get communication service and save
+            comm_service = get_communication_service()
+
+            async with async_session_maker() as db:
+                await comm_service.save_voice_call(
+                    db=db,
+                    call_id=call_id,
+                    tenant_id=tenant_id,
+                    call_data=call_data,
+                    context_data=context_data,
+                )
+
+            logger.info(f"Saved call {call_id} to communication history")
+
+        except Exception as e:
+            # Don't fail the webhook response if DB save fails
+            logger.exception(f"Failed to save call {call_id} to database: {e}")
 
     async def _handle_assistant_request(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Handle dynamic assistant configuration request."""
@@ -532,20 +591,84 @@ class VoiceChannelHandler(ChannelHandler):
         Returns:
             Call data from VAPI
         """
+        # Validate and normalize phone number to E.164 format
+        # Remove any non-digit characters except +
+        cleaned = "".join(c for c in phone_number if c.isdigit() or c == "+")
+
+        if not cleaned.startswith("+"):
+            # If 10 digits, assume US number and add +1
+            if len(cleaned) == 10:
+                cleaned = f"+1{cleaned}"
+                logger.info(f"Assumed US number, formatted as: {cleaned}")
+            # If 11 digits starting with 1, add +
+            elif len(cleaned) == 11 and cleaned.startswith("1"):
+                cleaned = f"+{cleaned}"
+                logger.info(f"Added + prefix: {cleaned}")
+            else:
+                cleaned = f"+{cleaned}"
+                logger.warning(f"Added + prefix, please verify format: {cleaned}")
+
+        phone_number = cleaned
+
+        # Validate E.164 format (should be + followed by 10-15 digits)
+        digits_only = phone_number[1:] if phone_number.startswith("+") else phone_number
+        if not (10 <= len(digits_only) <= 15 and digits_only.isdigit()):
+            raise ValueError(
+                f"Invalid phone number format: {phone_number}. "
+                f"Must be E.164 format (e.g., +14155551234 for US)"
+            )
+
+        # Log configuration for debugging
+        logger.info(f"Outbound call configuration:")
+        logger.info(f"  - phone_number: {phone_number}")
+        logger.info(f"  - vapi_phone_number_id: {settings.vapi_phone_number_id}")
+        logger.info(f"  - vapi_squad_id: {settings.vapi_squad_id}")
+        logger.info(f"  - vapi_main_assistant_id: {settings.vapi_main_assistant_id}")
+
         # Generate first message based on reason
         first_message = self._generate_first_message(reason, context_data)
+
+        # Determine squad or assistant
+        squad_id = settings.vapi_squad_id if settings.vapi_squad_id else None
+        assistant_id = settings.vapi_main_assistant_id if not squad_id else None
+
+        if not squad_id and not assistant_id:
+            raise ValueError("No squad_id or assistant_id configured for VAPI")
+
+        if not settings.vapi_phone_number_id:
+            raise ValueError("No vapi_phone_number_id configured - needed for outbound calls")
 
         # Start call
         call = await self._vapi.start_outbound_call(
             phone_number=phone_number,
-            squad_id=settings.vapi_squad_id or None,
-            assistant_id=settings.vapi_main_assistant_id if not settings.vapi_squad_id else None,
-            phone_number_id=settings.vapi_phone_number_id or None,
+            squad_id=squad_id,
+            assistant_id=assistant_id,
+            phone_number_id=settings.vapi_phone_number_id,
             customer_data=context_data,
             assistant_overrides={"firstMessage": first_message} if first_message else None,
         )
 
-        logger.info(f"Initiated outbound call to {phone_number}: {call.get('id')}")
+        call_id = call.get("id")
+        logger.info(f"Initiated outbound call to {phone_number}: {call_id}")
+
+        # Store call context with correct tenant_id for webhook processing
+        if call_id:
+            context = CallContext(
+                call_id=call_id,
+                conversation_id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                customer_phone=phone_number,
+                customer_name=context_data.get("customer_name"),
+                metadata={
+                    "assistant_id": assistant_id,
+                    "squad_id": squad_id,
+                    "type": "outboundPhoneCall",
+                    "reason": reason,
+                },
+            )
+            self._active_calls[call_id] = context
+            logger.info(f"Stored call context for {call_id} with tenant_id={tenant_id}")
+
         return call
 
     def _generate_first_message(

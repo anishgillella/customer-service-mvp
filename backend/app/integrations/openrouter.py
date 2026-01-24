@@ -278,6 +278,97 @@ Respond with ONLY the category name, nothing else."""
         # Default to first category if parsing fails
         return categories[0]
 
+    async def generate_call_summary(
+        self,
+        transcript: str,
+        customer_name: str | None = None,
+        call_type: str = "customer service",
+    ) -> dict[str, str]:
+        """
+        Generate a summary of a call transcript using Gemini 2.5 Flash.
+
+        Args:
+            transcript: The full call transcript
+            customer_name: Optional customer name for context
+            call_type: Type of call (e.g., "customer service", "sales")
+
+        Returns:
+            Dict with 'summary' (2-3 sentences) and 'outcome' (brief outcome)
+        """
+        if not transcript or len(transcript.strip()) < 20:
+            return {
+                "summary": "Call too short to summarize.",
+                "outcome": "incomplete",
+            }
+
+        customer_context = f" with {customer_name}" if customer_name else ""
+
+        system_prompt = f"""You are a {call_type} call analyst. Summarize the following call transcript concisely.
+
+Provide your response in this exact format:
+SUMMARY: [2-3 sentence summary of what happened in the call]
+OUTCOME: [One of: resolved, escalated, callback_needed, information_provided, complaint_filed, booking_modified, no_resolution]
+KEY_TOPICS: [comma-separated list of main topics discussed]
+
+Focus on:
+- What the customer wanted
+- What was discussed/resolved
+- Any follow-up actions needed"""
+
+        user_prompt = f"""Call transcript{customer_context}:
+
+{transcript}
+
+Provide the summary, outcome, and key topics."""
+
+        messages = [
+            LLMMessage(role="system", content=system_prompt),
+            LLMMessage(role="user", content=user_prompt),
+        ]
+
+        try:
+            response = await self.chat(
+                messages=messages,
+                model=self.MODELS["fast"],  # Gemini 2.5 Flash
+                temperature=0.3,
+                max_tokens=500,
+            )
+
+            content = response.content or ""
+
+            # Parse the response
+            summary = ""
+            outcome = "unknown"
+            key_topics = []
+
+            for line in content.split("\n"):
+                line = line.strip()
+                if line.startswith("SUMMARY:"):
+                    summary = line.replace("SUMMARY:", "").strip()
+                elif line.startswith("OUTCOME:"):
+                    outcome = line.replace("OUTCOME:", "").strip().lower()
+                elif line.startswith("KEY_TOPICS:"):
+                    topics_str = line.replace("KEY_TOPICS:", "").strip()
+                    key_topics = [t.strip() for t in topics_str.split(",") if t.strip()]
+
+            # Fallback if parsing failed
+            if not summary:
+                summary = content[:300] if content else "Unable to generate summary."
+
+            return {
+                "summary": summary,
+                "outcome": outcome,
+                "key_topics": key_topics,
+            }
+
+        except Exception as e:
+            logger.error(f"Failed to generate call summary: {e}")
+            return {
+                "summary": "Failed to generate summary.",
+                "outcome": "error",
+                "key_topics": [],
+            }
+
 
 # Singleton instance
 _client: OpenRouterClient | None = None
