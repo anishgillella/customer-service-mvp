@@ -404,6 +404,7 @@ class VAPIClient:
         phone_number: str,
         assistant_id: str | None = None,
         squad_id: str | None = None,
+        phone_number_id: str | None = None,
         customer_data: dict[str, Any] | None = None,
         assistant_overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -414,6 +415,7 @@ class VAPIClient:
             phone_number: Customer phone number (E.164 format)
             assistant_id: Assistant to use (or squad_id)
             squad_id: Squad to use (or assistant_id)
+            phone_number_id: VAPI phone number ID to call from
             customer_data: Customer context data
             assistant_overrides: Override assistant settings
 
@@ -429,6 +431,8 @@ class VAPIClient:
             "customer": {"number": phone_number},
         }
 
+        if phone_number_id:
+            body["phoneNumberId"] = phone_number_id
         if assistant_id:
             body["assistantId"] = assistant_id
         if squad_id:

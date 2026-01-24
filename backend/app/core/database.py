@@ -13,9 +13,10 @@ from sqlalchemy.orm import DeclarativeBase
 from app.core.config import settings
 
 # Create async engine
+# Note: echo=False to disable SQL query logging (set to True for debugging SQL)
 engine = create_async_engine(
     settings.database_url,
-    echo=settings.debug,
+    echo=False,
     pool_pre_ping=True,
     pool_size=5,
     max_overflow=10,

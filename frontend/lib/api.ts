@@ -266,6 +266,16 @@ export interface MessageHistoryItem {
   frustration_score: number | null;
 }
 
+export interface CustomerDetails {
+  id: string | null;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  loyalty_tier: string | null;
+  loyalty_number: string | null;
+  is_vip: boolean;
+}
+
 export interface ConversationHistory {
   conversation_id: string;
   status: string;
@@ -274,6 +284,8 @@ export interface ConversationHistory {
   started_at: string;
   ended_at: string | null;
   customer_name: string | null;
+  customer: CustomerDetails | null;
+  booking_pnr: string | null;
   messages: MessageHistoryItem[];
   metadata: Record<string, unknown>;
 }
@@ -358,6 +370,95 @@ export const conversationsApi = {
       method: "PATCH",
       body: JSON.stringify({ pnr }),
     }),
+
+  // Delete a conversation
+  delete: (conversationId: string) =>
+    apiRequest<{
+      status: string;
+      conversation_id: string;
+      deleted_messages: number;
+      analytics: {
+        customer_name: string | null;
+        channel: string;
+        message_count: number;
+        agent_switches: number;
+      };
+    }>(`/api/v1/conversations/${conversationId}`, {
+      method: "DELETE",
+    }),
+
+  // Update customer details for a conversation (full update)
+  updateConversationCustomer: (
+    conversationId: string,
+    customer: {
+      name?: string;
+      email?: string;
+      phone?: string;
+      loyalty_tier?: string;
+      booking_pnr?: string;
+    }
+  ) =>
+    apiRequest<{
+      status: string;
+      conversation_id: string;
+      customer: Record<string, unknown>;
+    }>(`/api/v1/conversations/${conversationId}/customer`, {
+      method: "PUT",
+      body: JSON.stringify(customer),
+    }),
+};
+
+// Voice/VAPI API
+export const voiceApi = {
+  // Initiate outbound call to customer
+  initiateOutboundCall: (data: {
+    phone_number: string;
+    reason?: string;
+    context?: {
+      customer_name?: string;
+      flight_number?: string;
+      airline?: string;
+      booking_pnr?: string;
+    };
+    tenant_id?: string;
+  }) =>
+    apiRequest<{
+      status: string;
+      call_id: string;
+      phone_number: string;
+    }>("/api/v1/vapi/outbound-call", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  // Get call status
+  getCallStatus: (callId: string) =>
+    apiRequest<{
+      status: string;
+      call_id: string;
+      conversation_id?: string;
+      customer_phone?: string;
+      current_agent?: string;
+      data?: Record<string, unknown>;
+    }>(`/api/v1/vapi/calls/${callId}`),
+
+  // End a call
+  endCall: (callId: string) =>
+    apiRequest<{
+      status: string;
+      call_id: string;
+      result?: Record<string, unknown>;
+    }>(`/api/v1/vapi/calls/${callId}/end`, {
+      method: "POST",
+    }),
+
+  // Health check
+  health: () =>
+    apiRequest<{
+      status: string;
+      configured: boolean;
+      webhook_secret_configured: boolean;
+    }>("/api/v1/vapi/health"),
 };
 
 export { ApiError };

@@ -377,8 +377,8 @@ Avoid long lists - summarize key points verbally."""
     config = {
         "name": f"{tenant_name} Main Support",
         "model": {
-            "provider": "openrouter",
-            "model": "anthropic/claude-3.5-sonnet",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
             "messages": [{"role": "system", "content": system_prompt}],
             "tools": tools,
         },
@@ -443,8 +443,8 @@ You have all the same tools as main support to look up and modify bookings."""
     config = {
         "name": f"{tenant_name} Customer Care",
         "model": {
-            "provider": "openrouter",
-            "model": "anthropic/claude-3.5-sonnet",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
             "messages": [{"role": "system", "content": system_prompt}],
             "tools": tools,
         },
@@ -509,8 +509,8 @@ You have all the same tools as main support, plus the authority to offer premium
     config = {
         "name": f"{tenant_name} VIP Concierge",
         "model": {
-            "provider": "openrouter",
-            "model": "anthropic/claude-3.5-sonnet",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
             "messages": [{"role": "system", "content": system_prompt}],
             "tools": tools,
         },
