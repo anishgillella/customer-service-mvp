@@ -18,8 +18,14 @@ from app.core.database import async_session_maker
 from app.core.security import hash_password
 from app.models import Tenant, TenantStatus, TenantType, User, UserRole
 
-# Demo password - override with SEED_ADMIN_PASSWORD env var
-DEMO_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "DemoPass123!")
+# Admin credentials - MUST be set via environment variables
+ADMIN_EMAIL = os.environ.get("SEED_ADMIN_EMAIL", "admin@example.com")
+ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD")
+
+if not ADMIN_PASSWORD:
+    print("ERROR: SEED_ADMIN_PASSWORD environment variable is required")
+    print("Set it before running: export SEED_ADMIN_PASSWORD='your-secure-password'")
+    sys.exit(1)
 
 
 async def seed():
@@ -75,7 +81,7 @@ async def seed():
         # Check if admin user already exists
         result = await session.execute(
             select(User).where(
-                User.tenant_id == tenant.id, User.email == "admin@skyway.example.com"
+                User.tenant_id == tenant.id, User.email == ADMIN_EMAIL
             )
         )
         user = result.scalar_one_or_none()
@@ -86,8 +92,8 @@ async def seed():
             # Create admin user
             user = User(
                 tenant_id=tenant.id,
-                email="admin@skyway.example.com",
-                password_hash=hash_password(DEMO_PASSWORD),
+                email=ADMIN_EMAIL,
+                password_hash=hash_password(ADMIN_PASSWORD),
                 name="Admin User",
                 role=UserRole.ADMIN,
                 is_active=True,
@@ -95,14 +101,13 @@ async def seed():
             )
             session.add(user)
             print(f"Created admin user: {user.email}")
-            print(f"  Password: {DEMO_PASSWORD}")
 
         await session.commit()
 
     print("\nSeed completed!")
     print("\nYou can now log in with:")
-    print("  Email: admin@skyway.example.com")
-    print(f"  Password: {DEMO_PASSWORD}")
+    print(f"  Email: {ADMIN_EMAIL}")
+    print("  Password: [the password you set in SEED_ADMIN_PASSWORD]")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,16 @@ from app.schemas.user import (
     UserResponse,
     UserUpdate,
 )
+from app.schemas.conversation import (
+    ConversationCreate,
+    ConversationEndRequest,
+    ConversationResponse,
+    ConversationStateResponse,
+    CustomerInfoCreate,
+    MessageCreate,
+    MessageResponse as ConversationMessageResponse,
+    ToolCallInfo,
+)
 
 __all__ = [
     # Base
@@ -76,4 +86,13 @@ __all__ = [
     "UserResponse",
     "UserListResponse",
     "UserProfile",
+    # Conversation
+    "ConversationCreate",
+    "ConversationResponse",
+    "ConversationStateResponse",
+    "ConversationEndRequest",
+    "CustomerInfoCreate",
+    "MessageCreate",
+    "ConversationMessageResponse",
+    "ToolCallInfo",
 ]

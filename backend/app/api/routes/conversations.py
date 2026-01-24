@@ -1,0 +1,590 @@
+"""
+Conversation API endpoints.
+
+Provides endpoints for:
+- Starting conversations
+- Sending messages
+- Getting conversation state
+- Listing conversations
+- Getting conversation history
+- Ending conversations
+"""
+
+import logging
+import uuid
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, status, Depends
+from sqlalchemy import select, func, desc
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.models.conversation import Conversation, ConversationStatus, Channel, AgentType as DBAgentType
+from app.models.message import Message, MessageRole
+from app.models.customer import Customer
+from app.schemas.conversation import (
+    ConversationCreate,
+    ConversationResponse,
+    ConversationStateResponse,
+    ConversationEndRequest,
+    ConversationListItem,
+    ConversationListResponse,
+    ConversationHistoryResponse,
+    MessageHistoryItem,
+    MessageCreate,
+    MessageResponse,
+    ToolCallInfo,
+)
+from app.agents.orchestrator import get_orchestrator
+from app.agents.base import CustomerInfo, TenantInfo
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+@router.post("", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
+async def start_conversation(
+    request: ConversationCreate,
+    session: AsyncSession = Depends(get_db),
+) -> ConversationResponse:
+    """
+    Start a new conversation.
+
+    Creates a new conversation session and selects the initial agent
+    based on customer profile and initial message (if provided).
+    """
+    conversation_id = str(uuid.uuid4())
+
+    # Build tenant info (in production, would fetch from database)
+    tenant = TenantInfo(
+        id=request.tenant_id,
+        name="SkyWay Airlines",  # Would come from tenant lookup
+        company_type="airline",
+        support_email="support@skyway.com",
+        support_phone="1-800-SKY-WAYS",
+    )
+
+    # Build customer info
+    customer = None
+    customer_id = None
+    customer_name = None
+    if request.customer:
+        customer = CustomerInfo(
+            id=request.customer.id,
+            name=request.customer.name,
+            email=request.customer.email,
+            phone=request.customer.phone,
+            loyalty_tier=request.customer.loyalty_tier,
+            loyalty_number=request.customer.loyalty_number,
+            preferences=request.customer.preferences,
+            is_vip=request.customer.is_vip,
+        )
+        customer_name = request.customer.name
+
+        # Try to find or create customer in database
+        if request.customer.email:
+            result = await session.execute(
+                select(Customer).where(
+                    Customer.tenant_id == uuid.UUID(request.tenant_id),
+                    Customer.email == request.customer.email
+                )
+            )
+            db_customer = result.scalar_one_or_none()
+            if db_customer:
+                customer_id = db_customer.id
+            else:
+                # Create new customer
+                name_parts = (request.customer.name or "").split(" ", 1)
+                first_name = name_parts[0] if name_parts else None
+                last_name = name_parts[1] if len(name_parts) > 1 else None
+
+                db_customer = Customer(
+                    tenant_id=uuid.UUID(request.tenant_id),
+                    email=request.customer.email,
+                    first_name=first_name,
+                    last_name=last_name,
+                    phone=request.customer.phone,
+                    loyalty_tier=request.customer.loyalty_tier,
+                    loyalty_id=request.customer.loyalty_number,
+                )
+                session.add(db_customer)
+                await session.flush()
+                customer_id = db_customer.id
+
+    # Start conversation with orchestrator
+    orchestrator = get_orchestrator()
+    state = await orchestrator.start_conversation(
+        conversation_id=conversation_id,
+        tenant=tenant,
+        customer=customer,
+        initial_message=request.initial_message,
+        channel=request.channel,
+    )
+
+    # Update booking if provided
+    if request.booking_pnr:
+        orchestrator.update_booking(conversation_id, request.booking_pnr)
+
+    # Create conversation in database
+    db_conversation = Conversation(
+        id=uuid.UUID(conversation_id),
+        tenant_id=uuid.UUID(request.tenant_id),
+        customer_id=customer_id,
+        channel=Channel(request.channel),
+        status=ConversationStatus.ACTIVE,
+        current_agent=DBAgentType(state.current_agent.value),
+        started_at=datetime.utcnow(),
+        conversation_metadata={
+            "customer_name": customer_name,
+            "booking_pnr": request.booking_pnr,
+            "agent_switches": [],
+            "frustration_history": [],
+        },
+    )
+    session.add(db_conversation)
+    await session.commit()
+
+    logger.info(
+        f"Started conversation {conversation_id} with agent {state.current_agent.value}"
+    )
+
+    return ConversationResponse(
+        conversation_id=conversation_id,
+        current_agent=state.current_agent.value,
+        created_at=datetime.utcnow(),
+    )
+
+
+@router.get("", response_model=ConversationListResponse)
+async def list_conversations(
+    tenant_id: str,
+    status_filter: str | None = None,
+    skip: int = 0,
+    limit: int = 50,
+    session: AsyncSession = Depends(get_db),
+) -> ConversationListResponse:
+    """
+    List all conversations for a tenant.
+
+    Returns conversations ordered by most recent first.
+    """
+    # Build query
+    query = select(Conversation).where(
+        Conversation.tenant_id == uuid.UUID(tenant_id)
+    )
+
+    if status_filter:
+        query = query.where(Conversation.status == ConversationStatus(status_filter))
+
+    # Get total count
+    count_query = select(func.count()).select_from(query.subquery())
+    total_result = await session.execute(count_query)
+    total = total_result.scalar() or 0
+
+    # Get conversations with message count
+    query = query.options(selectinload(Conversation.messages))
+    query = query.order_by(desc(Conversation.started_at))
+    query = query.offset(skip).limit(limit)
+
+    result = await session.execute(query)
+    conversations = result.scalars().all()
+
+    items = []
+    for conv in conversations:
+        # Get last message preview
+        last_message = None
+        if conv.messages:
+            sorted_messages = sorted(conv.messages, key=lambda m: m.created_at, reverse=True)
+            if sorted_messages:
+                last_message = sorted_messages[0].content[:100]
+
+        items.append(ConversationListItem(
+            id=str(conv.id),
+            status=conv.status.value if conv.status else "active",
+            channel=conv.channel.value if conv.channel else "chat",
+            current_agent=conv.current_agent.value if conv.current_agent else None,
+            started_at=conv.started_at,
+            ended_at=conv.ended_at,
+            message_count=len(conv.messages),
+            last_message_preview=last_message,
+            customer_name=conv.conversation_metadata.get("customer_name") if conv.conversation_metadata else None,
+        ))
+
+    return ConversationListResponse(conversations=items, total=total)
+
+
+@router.get("/{conversation_id}/history", response_model=ConversationHistoryResponse)
+async def get_conversation_history(
+    conversation_id: str,
+    session: AsyncSession = Depends(get_db),
+) -> ConversationHistoryResponse:
+    """
+    Get full conversation history with all messages.
+    """
+    result = await session.execute(
+        select(Conversation)
+        .where(Conversation.id == uuid.UUID(conversation_id))
+        .options(selectinload(Conversation.messages))
+    )
+    conversation = result.scalar_one_or_none()
+
+    if not conversation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Conversation {conversation_id} not found",
+        )
+
+    # Sort messages by created_at
+    sorted_messages = sorted(conversation.messages, key=lambda m: m.created_at)
+
+    messages = [
+        MessageHistoryItem(
+            id=str(msg.id),
+            role=msg.role.value if msg.role else "agent",
+            content=msg.content,
+            agent_type=msg.agent_type.value if msg.agent_type else None,
+            created_at=msg.created_at,
+            tools_called=msg.tools_called,
+            frustration_score=msg.frustration_score,
+        )
+        for msg in sorted_messages
+    ]
+
+    return ConversationHistoryResponse(
+        conversation_id=str(conversation.id),
+        status=conversation.status.value if conversation.status else "active",
+        channel=conversation.channel.value if conversation.channel else "chat",
+        current_agent=conversation.current_agent.value if conversation.current_agent else None,
+        started_at=conversation.started_at,
+        ended_at=conversation.ended_at,
+        customer_name=conversation.conversation_metadata.get("customer_name") if conversation.conversation_metadata else None,
+        messages=messages,
+        metadata=conversation.conversation_metadata or {},
+    )
+
+
+@router.post("/{conversation_id}/messages", response_model=MessageResponse)
+async def send_message(
+    conversation_id: str,
+    request: MessageCreate,
+    session: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    """
+    Send a message in a conversation.
+
+    Processes the message through the current agent and returns the response.
+    May trigger agent handoffs based on content and sentiment.
+    """
+    orchestrator = get_orchestrator()
+
+    # Verify conversation exists in orchestrator
+    state = orchestrator.get_conversation_state(conversation_id)
+    if state is None:
+        # Try to load from database
+        result = await session.execute(
+            select(Conversation).where(Conversation.id == uuid.UUID(conversation_id))
+        )
+        db_conv = result.scalar_one_or_none()
+        if db_conv is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Conversation {conversation_id} not found",
+            )
+        # Re-initialize conversation in orchestrator
+        tenant = TenantInfo(
+            id=str(db_conv.tenant_id),
+            name="SkyWay Airlines",
+            company_type="airline",
+            support_email="support@skyway.com",
+            support_phone="1-800-SKY-WAYS",
+        )
+        customer_name = db_conv.conversation_metadata.get("customer_name") if db_conv.conversation_metadata else None
+        customer = CustomerInfo(name=customer_name) if customer_name else None
+
+        state = await orchestrator.start_conversation(
+            conversation_id=conversation_id,
+            tenant=tenant,
+            customer=customer,
+            channel=db_conv.channel.value if db_conv.channel else "chat",
+        )
+
+    # Get database conversation
+    result = await session.execute(
+        select(Conversation).where(Conversation.id == uuid.UUID(conversation_id))
+    )
+    db_conv = result.scalar_one_or_none()
+
+    try:
+        # Save customer message to database
+        customer_message = Message(
+            conversation_id=uuid.UUID(conversation_id),
+            role=MessageRole.CUSTOMER,
+            content=request.content,
+            channel=db_conv.channel if db_conv else Channel.CHAT,
+        )
+        session.add(customer_message)
+
+        # Process message through orchestrator
+        response = await orchestrator.process_message(
+            conversation_id=conversation_id,
+            message=request.content,
+        )
+
+        # Save agent response to database
+        agent_message = Message(
+            conversation_id=uuid.UUID(conversation_id),
+            role=MessageRole.AGENT,
+            content=response.content,
+            channel=db_conv.channel if db_conv else Channel.CHAT,
+            agent_type=DBAgentType(response.agent_type.value),
+            tools_called=[
+                {"tool": tc["tool"], "arguments": tc["arguments"], "result": tc["result"]}
+                for tc in response.tool_calls
+            ] if response.tool_calls else None,
+            frustration_score=response.detected_frustration,
+            input_tokens=response.total_input_tokens,
+            output_tokens=response.total_output_tokens,
+        )
+        session.add(agent_message)
+
+        # Update conversation metadata
+        if db_conv:
+            db_conv.current_agent = DBAgentType(response.agent_type.value)
+            if response.handoff_to:
+                metadata = dict(db_conv.conversation_metadata) if db_conv.conversation_metadata else {}
+                switches = metadata.get("agent_switches", [])
+                switches.append({
+                    "from": state.current_agent.value,
+                    "to": response.handoff_to.value,
+                    "reason": "handoff",
+                })
+                metadata["agent_switches"] = switches
+                db_conv.conversation_metadata = metadata
+
+            metadata = dict(db_conv.conversation_metadata) if db_conv.conversation_metadata else {}
+            frustration_history = metadata.get("frustration_history", [])
+            frustration_history.append(response.detected_frustration)
+            metadata["frustration_history"] = frustration_history
+            db_conv.conversation_metadata = metadata
+
+        await session.commit()
+
+        logger.info(
+            f"Processed message in {conversation_id}: "
+            f"agent={response.agent_type.value}, "
+            f"handoff={response.handoff_to}, "
+            f"escalated={response.escalate_to_human}"
+        )
+
+        return MessageResponse(
+            content=response.content,
+            agent_type=response.agent_type.value,
+            tool_calls=[
+                ToolCallInfo(
+                    tool=tc["tool"],
+                    arguments=tc["arguments"],
+                    result=tc["result"],
+                )
+                for tc in response.tool_calls
+            ],
+            handoff_to=response.handoff_to.value if response.handoff_to else None,
+            escalated_to_human=response.escalate_to_human,
+            escalation_ticket_id=response.escalation_ticket_id,
+            frustration_detected=response.detected_frustration,
+            processing_time_ms=response.processing_time_ms,
+            tokens_used={
+                "input": response.total_input_tokens,
+                "output": response.total_output_tokens,
+            },
+        )
+
+    except Exception as e:
+        logger.exception(f"Error processing message in {conversation_id}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to process message: {str(e)}",
+        )
+
+
+@router.get("/{conversation_id}", response_model=ConversationStateResponse)
+async def get_conversation(
+    conversation_id: str,
+    session: AsyncSession = Depends(get_db),
+) -> ConversationStateResponse:
+    """
+    Get the current state of a conversation.
+
+    Returns the conversation state including current agent, message count,
+    frustration level, and agent switch history.
+    """
+    orchestrator = get_orchestrator()
+
+    state = orchestrator.get_conversation_state(conversation_id)
+    if state is None:
+        # Try database
+        result = await session.execute(
+            select(Conversation)
+            .where(Conversation.id == uuid.UUID(conversation_id))
+            .options(selectinload(Conversation.messages))
+        )
+        db_conv = result.scalar_one_or_none()
+        if db_conv is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Conversation {conversation_id} not found",
+            )
+
+        metadata = db_conv.conversation_metadata or {}
+        frustration_history = metadata.get("frustration_history", [])
+        current_frustration = frustration_history[-1] if frustration_history else 0.0
+
+        return ConversationStateResponse(
+            conversation_id=conversation_id,
+            current_agent=db_conv.current_agent.value if db_conv.current_agent else "main_support",
+            message_count=len(db_conv.messages),
+            frustration_level=current_frustration,
+            frustration_trend="stable",
+            agent_switches=metadata.get("agent_switches", []),
+            booking_pnr=metadata.get("booking_pnr"),
+        )
+
+    return ConversationStateResponse(
+        conversation_id=conversation_id,
+        current_agent=state.current_agent.value,
+        message_count=len(state.messages),
+        frustration_level=state.current_frustration,
+        frustration_trend=state.frustration_trend,
+        agent_switches=state.agent_switches,
+        booking_pnr=state.booking_pnr,
+    )
+
+
+@router.post("/{conversation_id}/end", status_code=status.HTTP_200_OK)
+async def end_conversation(
+    conversation_id: str,
+    request: ConversationEndRequest | None = None,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    End a conversation.
+
+    Cleans up conversation state. Optionally accepts resolution summary
+    and customer feedback.
+    """
+    orchestrator = get_orchestrator()
+
+    # Get from database
+    result = await session.execute(
+        select(Conversation)
+        .where(Conversation.id == uuid.UUID(conversation_id))
+        .options(selectinload(Conversation.messages))
+    )
+    db_conv = result.scalar_one_or_none()
+
+    if db_conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Conversation {conversation_id} not found",
+        )
+
+    message_count = len(db_conv.messages)
+    metadata = db_conv.conversation_metadata or {}
+    agent_switches = len(metadata.get("agent_switches", []))
+
+    # Update database
+    db_conv.status = ConversationStatus.RESOLVED
+    db_conv.ended_at = datetime.utcnow()
+    if request:
+        db_conv.resolution_summary = request.resolution_summary
+        db_conv.satisfaction_score = request.satisfaction_score
+        db_conv.feedback_text = request.feedback_text
+
+    await session.commit()
+
+    # Clean up orchestrator state
+    orchestrator.end_conversation(conversation_id)
+
+    logger.info(
+        f"Ended conversation {conversation_id}: "
+        f"{message_count} messages, {agent_switches} agent switches"
+    )
+
+    return {
+        "status": "ended",
+        "conversation_id": conversation_id,
+        "messages_exchanged": message_count,
+        "agent_switches": agent_switches,
+    }
+
+
+@router.patch("/{conversation_id}/customer")
+async def update_customer(
+    conversation_id: str,
+    customer: dict,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Update customer information for a conversation.
+
+    Called when customer is identified mid-conversation
+    (e.g., after providing booking reference).
+    """
+    orchestrator = get_orchestrator()
+
+    state = orchestrator.get_conversation_state(conversation_id)
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Conversation {conversation_id} not found",
+        )
+
+    customer_info = CustomerInfo(
+        id=customer.get("id"),
+        name=customer.get("name"),
+        email=customer.get("email"),
+        phone=customer.get("phone"),
+        loyalty_tier=customer.get("loyalty_tier"),
+        loyalty_number=customer.get("loyalty_number"),
+        preferences=customer.get("preferences", {}),
+        is_vip=customer.get("is_vip", False),
+    )
+
+    orchestrator.update_customer(conversation_id, customer_info)
+
+    return {
+        "status": "updated",
+        "conversation_id": conversation_id,
+        "customer_id": customer_info.id,
+    }
+
+
+@router.patch("/{conversation_id}/booking")
+async def update_booking(
+    conversation_id: str,
+    booking: dict,
+) -> dict:
+    """
+    Update the current booking context for a conversation.
+
+    Called when a booking is identified during the conversation.
+    """
+    orchestrator = get_orchestrator()
+
+    state = orchestrator.get_conversation_state(conversation_id)
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Conversation {conversation_id} not found",
+        )
+
+    booking_pnr = booking.get("pnr")
+    if booking_pnr:
+        orchestrator.update_booking(conversation_id, booking_pnr)
+
+    return {
+        "status": "updated",
+        "conversation_id": conversation_id,
+        "booking_pnr": booking_pnr,
+    }

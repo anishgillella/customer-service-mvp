@@ -23,13 +23,13 @@ import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/lib/auth";
 
 const navigation = [
-  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { name: "Conversations", href: "/conversations", icon: MessageSquare },
-  { name: "Tickets", href: "/tickets", icon: Ticket },
-  { name: "Customers", href: "/customers", icon: Users },
-  { name: "Knowledge Base", href: "/knowledge", icon: BookOpen },
-  { name: "Analytics", href: "/analytics", icon: BarChart3 },
-  { name: "Settings", href: "/settings", icon: Settings },
+  { name: "Dashboard", href: "/dashboard" as const, icon: LayoutDashboard },
+  { name: "Conversations", href: "/conversations" as const, icon: MessageSquare },
+  { name: "Tickets", href: "/tickets" as const, icon: Ticket },
+  { name: "Customers", href: "/customers" as const, icon: Users },
+  { name: "Knowledge Base", href: "/knowledge" as const, icon: BookOpen },
+  { name: "Analytics", href: "/analytics" as const, icon: BarChart3 },
+  { name: "Settings", href: "/settings" as const, icon: Settings },
 ];
 
 export default function AdminLayout({

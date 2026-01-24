@@ -25,9 +25,8 @@ async function apiRequest<T>(
 ): Promise<T> {
   const { token, ...fetchOptions } = options;
 
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...options.headers,
   };
 
   if (token) {
@@ -191,6 +190,173 @@ export const usersApi = {
       method: "POST",
       token,
       body: JSON.stringify(data),
+    }),
+};
+
+// Conversations API
+export interface ConversationCustomer {
+  id?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  loyalty_tier?: string;
+  loyalty_number?: string;
+  preferences?: Record<string, unknown>;
+  is_vip?: boolean;
+}
+
+export interface ConversationMessage {
+  role: "customer" | "agent" | "system";
+  content: string;
+  agent_type?: string;
+  timestamp?: string;
+}
+
+export interface ToolCallInfo {
+  tool: string;
+  arguments: Record<string, unknown>;
+  result: Record<string, unknown>;
+}
+
+export interface MessageResponse {
+  content: string;
+  agent_type: string;
+  tool_calls: ToolCallInfo[];
+  handoff_to: string | null;
+  escalated_to_human: boolean;
+  escalation_ticket_id: string | null;
+  frustration_detected: number;
+  processing_time_ms: number;
+  tokens_used: { input: number; output: number };
+}
+
+export interface ConversationState {
+  conversation_id: string;
+  current_agent: string;
+  message_count: number;
+  frustration_level: number;
+  frustration_trend: string;
+  agent_switches: Array<{
+    from: string;
+    to: string;
+    reason: string;
+  }>;
+  booking_pnr: string | null;
+}
+
+export interface ConversationListItem {
+  id: string;
+  status: string;
+  channel: string;
+  current_agent: string | null;
+  started_at: string;
+  ended_at: string | null;
+  message_count: number;
+  last_message_preview: string | null;
+  customer_name: string | null;
+}
+
+export interface MessageHistoryItem {
+  id: string;
+  role: string;
+  content: string;
+  agent_type: string | null;
+  created_at: string;
+  tools_called: Array<{ tool: string; arguments: Record<string, unknown>; result: Record<string, unknown> }> | null;
+  frustration_score: number | null;
+}
+
+export interface ConversationHistory {
+  conversation_id: string;
+  status: string;
+  channel: string;
+  current_agent: string | null;
+  started_at: string;
+  ended_at: string | null;
+  customer_name: string | null;
+  messages: MessageHistoryItem[];
+  metadata: Record<string, unknown>;
+}
+
+export const conversationsApi = {
+  // List all conversations for a tenant
+  list: (tenantId: string, status?: string, skip = 0, limit = 50) =>
+    apiRequest<{
+      conversations: ConversationListItem[];
+      total: number;
+    }>(`/api/v1/conversations?tenant_id=${tenantId}${status ? `&status_filter=${status}` : ""}&skip=${skip}&limit=${limit}`),
+
+  // Get conversation history with all messages
+  getHistory: (conversationId: string) =>
+    apiRequest<ConversationHistory>(`/api/v1/conversations/${conversationId}/history`),
+
+  // Start a new conversation
+  create: (data: {
+    tenant_id: string;
+    customer?: ConversationCustomer;
+    initial_message?: string;
+    channel?: string;
+    booking_pnr?: string;
+  }) =>
+    apiRequest<{
+      conversation_id: string;
+      current_agent: string;
+      created_at: string;
+    }>("/api/v1/conversations", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  // Send a message in a conversation
+  sendMessage: (conversationId: string, content: string) =>
+    apiRequest<MessageResponse>(`/api/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+
+  // Get conversation state
+  getState: (conversationId: string) =>
+    apiRequest<ConversationState>(`/api/v1/conversations/${conversationId}`),
+
+  // End a conversation
+  end: (
+    conversationId: string,
+    data?: {
+      resolution_summary?: string;
+      satisfaction_score?: number;
+      feedback_text?: string;
+    }
+  ) =>
+    apiRequest<{
+      status: string;
+      conversation_id: string;
+      messages_exchanged: number;
+      agent_switches: number;
+    }>(`/api/v1/conversations/${conversationId}/end`, {
+      method: "POST",
+      body: data ? JSON.stringify(data) : undefined,
+    }),
+
+  // Update customer info
+  updateCustomer: (conversationId: string, customer: ConversationCustomer) =>
+    apiRequest<{
+      status: string;
+      conversation_id: string;
+      customer_id: string;
+    }>(`/api/v1/conversations/${conversationId}/customer`, {
+      method: "PATCH",
+      body: JSON.stringify(customer),
+    }),
+
+  // Update booking context
+  updateBooking: (conversationId: string, pnr: string) =>
+    apiRequest<{
+      status: string;
+      conversation_id: string;
+      booking_pnr: string;
+    }>(`/api/v1/conversations/${conversationId}/booking`, {
+      method: "PATCH",
+      body: JSON.stringify({ pnr }),
     }),
 };
 
