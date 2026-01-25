@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import close_db, init_db
-from app.api.routes import auth, health, tenants, users, conversations, vapi, chat_widget, email, communications
+from app.api.routes import auth, health, tenants, users, conversations, vapi, chat_widget, email, communications, customers, dashboard, knowledge
 
 
 @asynccontextmanager
@@ -81,6 +81,15 @@ def create_app() -> FastAPI:
 
     # Communication Center
     app.include_router(communications.router, prefix=settings.api_v1_prefix)
+
+    # Customer management
+    app.include_router(customers.router, prefix=settings.api_v1_prefix)
+
+    # Dashboard
+    app.include_router(dashboard.router, prefix=settings.api_v1_prefix)
+
+    # Knowledge Base
+    app.include_router(knowledge.router, prefix=settings.api_v1_prefix)
 
     return app
 

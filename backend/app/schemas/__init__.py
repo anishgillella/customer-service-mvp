@@ -50,6 +50,25 @@ from app.schemas.conversation import (
     MessageResponse as ConversationMessageResponse,
     ToolCallInfo,
 )
+from app.schemas.customer import (
+    ChannelBreakdown,
+    CustomerBase,
+    CustomerCreate,
+    CustomerDetail,
+    CustomerListItem,
+    CustomerListResponse,
+    CustomerResponse,
+    CustomerUpdate,
+)
+from app.schemas.knowledge import (
+    CategoryCount,
+    KnowledgeDocumentCreate,
+    KnowledgeDocumentListItem,
+    KnowledgeDocumentListResponse,
+    KnowledgeDocumentResponse,
+    KnowledgeDocumentUpdate,
+    KnowledgeStatsResponse,
+)
 
 __all__ = [
     # Base
@@ -95,4 +114,21 @@ __all__ = [
     "MessageCreate",
     "ConversationMessageResponse",
     "ToolCallInfo",
+    # Customer
+    "ChannelBreakdown",
+    "CustomerBase",
+    "CustomerCreate",
+    "CustomerDetail",
+    "CustomerListItem",
+    "CustomerListResponse",
+    "CustomerResponse",
+    "CustomerUpdate",
+    # Knowledge
+    "CategoryCount",
+    "KnowledgeDocumentCreate",
+    "KnowledgeDocumentListItem",
+    "KnowledgeDocumentListResponse",
+    "KnowledgeDocumentResponse",
+    "KnowledgeDocumentUpdate",
+    "KnowledgeStatsResponse",
 ]

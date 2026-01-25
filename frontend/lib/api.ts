@@ -774,4 +774,300 @@ export const communicationsApi = {
     }>(`/api/v1/communications/stats/summary?tenant_id=${tenantId}`),
 };
 
+// Customer Types
+export type LoyaltyTier = "standard" | "silver" | "gold" | "platinum";
+
+export interface ChannelBreakdown {
+  voice: number;
+  chat: number;
+  email: number;
+  sms: number;
+}
+
+export interface CustomerListItem {
+  id: string;
+  tenant_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
+  phone: string | null;
+  loyalty_id: string | null;
+  loyalty_tier: LoyaltyTier | null;
+  is_vip: boolean;
+  conversation_count: number;
+  avg_satisfaction: number | null;
+  channel_breakdown: ChannelBreakdown;
+  last_interaction: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomerDetail extends CustomerListItem {
+  preferences: Record<string, unknown>;
+  recent_conversations: Array<{
+    id: string;
+    channel: string;
+    status: string;
+    started_at: string | null;
+    ended_at: string | null;
+  }>;
+}
+
+export interface CustomerCreateRequest {
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  phone?: string;
+  loyalty_id?: string;
+  loyalty_tier?: LoyaltyTier;
+  preferences?: Record<string, unknown>;
+}
+
+export interface CustomerUpdateRequest {
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  phone?: string;
+  loyalty_id?: string;
+  loyalty_tier?: LoyaltyTier;
+  preferences?: Record<string, unknown>;
+}
+
+export interface CustomerListResponse {
+  customers: CustomerListItem[];
+  total: number;
+}
+
+// Customers API
+export const customersApi = {
+  list: (
+    token: string,
+    params?: {
+      skip?: number;
+      limit?: number;
+      search?: string;
+      loyalty_tier?: LoyaltyTier;
+      is_vip?: boolean;
+      sort_by?: "name" | "last_interaction" | "conversation_count";
+    }
+  ) => {
+    const searchParams = new URLSearchParams();
+    if (params?.skip !== undefined) searchParams.set("skip", params.skip.toString());
+    if (params?.limit !== undefined) searchParams.set("limit", params.limit.toString());
+    if (params?.search) searchParams.set("search", params.search);
+    if (params?.loyalty_tier) searchParams.set("loyalty_tier", params.loyalty_tier);
+    if (params?.is_vip !== undefined) searchParams.set("is_vip", params.is_vip.toString());
+    if (params?.sort_by) searchParams.set("sort_by", params.sort_by);
+
+    const query = searchParams.toString();
+    return apiRequest<CustomerListResponse>(
+      `/api/v1/customers${query ? `?${query}` : ""}`,
+      { token }
+    );
+  },
+
+  get: (token: string, customerId: string) =>
+    apiRequest<CustomerDetail>(`/api/v1/customers/${customerId}`, { token }),
+
+  create: (token: string, data: CustomerCreateRequest) =>
+    apiRequest<CustomerListItem>("/api/v1/customers", {
+      method: "POST",
+      token,
+      body: JSON.stringify(data),
+    }),
+
+  update: (token: string, customerId: string, data: CustomerUpdateRequest) =>
+    apiRequest<CustomerListItem>(`/api/v1/customers/${customerId}`, {
+      method: "PATCH",
+      token,
+      body: JSON.stringify(data),
+    }),
+
+  delete: (token: string, customerId: string) =>
+    apiRequest<{ message: string; success: boolean }>(
+      `/api/v1/customers/${customerId}`,
+      { method: "DELETE", token }
+    ),
+};
+
+// Dashboard Types
+export interface DashboardChannelStats {
+  voice: number;
+  chat: number;
+  email: number;
+  sms: number;
+}
+
+export interface DashboardStats {
+  // Conversation stats
+  active_conversations: number;
+  total_conversations_today: number;
+  total_conversations_week: number;
+  // Resolution stats
+  ai_resolution_rate: number;
+  total_resolved: number;
+  resolved_by_ai: number;
+  resolved_by_human: number;
+  // Ticket stats
+  open_tickets: number;
+  urgent_tickets: number;
+  // Customer stats
+  total_customers: number;
+  new_customers_today: number;
+  // Satisfaction
+  avg_satisfaction: number | null;
+  satisfaction_count: number;
+  // Channel breakdown
+  channel_breakdown: DashboardChannelStats;
+  // Average metrics
+  avg_messages_per_conversation: number;
+  avg_conversation_duration_minutes: number | null;
+}
+
+export interface RecentConversationItem {
+  id: string;
+  customer_name: string | null;
+  customer_email: string | null;
+  channel: string;
+  status: string;
+  current_agent: string | null;
+  started_at: string;
+  message_count: number;
+  last_message_preview: string | null;
+}
+
+export interface RecentConversationsResponse {
+  conversations: RecentConversationItem[];
+}
+
+// Dashboard API
+export const dashboardApi = {
+  getStats: (token: string) =>
+    apiRequest<DashboardStats>("/api/v1/dashboard/stats", { token }),
+
+  getRecentConversations: (token: string, limit = 5) =>
+    apiRequest<RecentConversationsResponse>(
+      `/api/v1/dashboard/recent-conversations?limit=${limit}`,
+      { token }
+    ),
+};
+
+// Knowledge Base Types
+export type DocumentCategory = "policy" | "faq" | "procedure" | "product" | "general";
+
+export interface KnowledgeDocumentListItem {
+  id: string;
+  tenant_id: string;
+  title: string;
+  category: DocumentCategory;
+  content_preview: string;
+  published: boolean;
+  word_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeDocumentResponse {
+  id: string;
+  tenant_id: string;
+  title: string;
+  category: DocumentCategory;
+  content: string;
+  published: boolean;
+  document_metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeDocumentListResponse {
+  documents: KnowledgeDocumentListItem[];
+  total: number;
+}
+
+export interface KnowledgeDocumentCreateRequest {
+  title: string;
+  category: DocumentCategory;
+  content: string;
+  published?: boolean;
+  document_metadata?: Record<string, unknown>;
+}
+
+export interface KnowledgeDocumentUpdateRequest {
+  title?: string;
+  category?: DocumentCategory;
+  content?: string;
+  published?: boolean;
+  document_metadata?: Record<string, unknown>;
+}
+
+export interface CategoryCount {
+  category: DocumentCategory;
+  count: number;
+}
+
+export interface KnowledgeStatsResponse {
+  total_documents: number;
+  published_documents: number;
+  categories: CategoryCount[];
+}
+
+// Knowledge Base API
+export const knowledgeApi = {
+  list: (
+    token: string,
+    params?: {
+      skip?: number;
+      limit?: number;
+      category?: DocumentCategory;
+      search?: string;
+      published_only?: boolean;
+    }
+  ) => {
+    const searchParams = new URLSearchParams();
+    if (params?.skip !== undefined) searchParams.set("skip", params.skip.toString());
+    if (params?.limit !== undefined) searchParams.set("limit", params.limit.toString());
+    if (params?.category) searchParams.set("category", params.category);
+    if (params?.search) searchParams.set("search", params.search);
+    if (params?.published_only !== undefined) searchParams.set("published_only", params.published_only.toString());
+
+    const query = searchParams.toString();
+    return apiRequest<KnowledgeDocumentListResponse>(
+      `/api/v1/knowledge${query ? `?${query}` : ""}`,
+      { token }
+    );
+  },
+
+  get: (token: string, documentId: string) =>
+    apiRequest<KnowledgeDocumentResponse>(`/api/v1/knowledge/${documentId}`, { token }),
+
+  create: (token: string, data: KnowledgeDocumentCreateRequest) =>
+    apiRequest<KnowledgeDocumentResponse>("/api/v1/knowledge", {
+      method: "POST",
+      token,
+      body: JSON.stringify(data),
+    }),
+
+  update: (token: string, documentId: string, data: KnowledgeDocumentUpdateRequest) =>
+    apiRequest<KnowledgeDocumentResponse>(`/api/v1/knowledge/${documentId}`, {
+      method: "PATCH",
+      token,
+      body: JSON.stringify(data),
+    }),
+
+  delete: (token: string, documentId: string) =>
+    apiRequest<{ message: string; success: boolean }>(
+      `/api/v1/knowledge/${documentId}`,
+      { method: "DELETE", token }
+    ),
+
+  togglePublish: (token: string, documentId: string) =>
+    apiRequest<KnowledgeDocumentResponse>(
+      `/api/v1/knowledge/${documentId}/toggle-publish`,
+      { method: "POST", token }
+    ),
+
+  getStats: (token: string) =>
+    apiRequest<KnowledgeStatsResponse>("/api/v1/knowledge/stats", { token }),
+};
+
 export { ApiError };
