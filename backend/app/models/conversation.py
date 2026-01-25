@@ -28,6 +28,7 @@ class Channel(str, Enum):
     VOICE = "voice"
     CHAT = "chat"
     EMAIL = "email"
+    SMS = "sms"
 
 
 class ConversationStatus(str, Enum):
