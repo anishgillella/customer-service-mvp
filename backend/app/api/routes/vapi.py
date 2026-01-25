@@ -6,15 +6,17 @@ Handles all webhook events from VAPI for voice calls:
 - Transcripts
 - Call end reports
 - Status updates
+- SSE stream for real-time call status updates
 """
 
 import logging
 from typing import Any
 
 from fastapi import APIRouter, Request, HTTPException, status, BackgroundTasks
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.channels.voice import get_voice_handler
+from app.channels.call_events import get_call_event_manager, call_event_stream
 from app.integrations.vapi import get_vapi_client
 from app.integrations.openrouter import get_openrouter_client
 
@@ -157,26 +159,14 @@ async def get_call_status(call_id: str) -> dict[str, Any]:
     """
     Get the status of a call.
 
-    Returns call context if still active, or fetches from VAPI if ended.
-    Used by frontend to poll for call status changes.
+    Always fetches the actual status from VAPI API to ensure accuracy.
+    Uses local context only for supplementary data (transcript, customer info).
     """
     voice_handler = get_voice_handler()
     context = voice_handler.get_call_context(call_id)
 
-    if context:
-        return {
-            "status": "active",
-            "is_active": True,
-            "call_id": context.call_id,
-            "conversation_id": context.conversation_id,
-            "customer_phone": context.customer_phone,
-            "current_agent": context.current_agent,
-            "started_at": context.started_at.isoformat(),
-            "transcript_length": len(context.transcript),
-            "transcript": context.transcript,  # Include transcript for real-time updates
-        }
-
-    # Try to get from VAPI API - call may have ended
+    # Always check VAPI API for the actual call status
+    # Local context may be stale if webhook didn't arrive
     vapi_client = get_vapi_client()
     try:
         call_data = await vapi_client.get_call(call_id)
@@ -192,7 +182,12 @@ async def get_call_status(call_id: str) -> dict[str, Any]:
         # Check if call is ended
         is_ended = vapi_status in ("ended", "failed", "busy", "no-answer")
 
-        # Get transcript
+        # Clean up local context if call has ended (webhook may not have arrived)
+        if is_ended and context:
+            voice_handler.end_call(call_id)
+            logger.info(f"Cleaned up local context for ended call {call_id}")
+
+        # Get transcript - prefer local context for real-time updates during active call
         transcript = call_data.get("transcript", "")
 
         # VAPI may store summary in 'analysis' field
@@ -224,7 +219,8 @@ async def get_call_status(call_id: str) -> dict[str, Any]:
             except Exception as e:
                 logger.error(f"Failed to generate summary for call {call_id}: {e}")
 
-        return {
+        # Build response with VAPI data as source of truth
+        response = {
             "status": vapi_status,
             "is_active": not is_ended,
             "call_id": call_id,
@@ -237,6 +233,17 @@ async def get_call_status(call_id: str) -> dict[str, Any]:
             "recording_url": call_data.get("recordingUrl"),
             "cost": call_data.get("cost"),
         }
+
+        # Add supplementary data from local context if available and call is active
+        if context and not is_ended:
+            response["conversation_id"] = context.conversation_id
+            response["customer_phone"] = context.customer_phone
+            response["current_agent"] = context.current_agent
+            # Include real-time transcript from webhooks if VAPI transcript is empty
+            if not transcript and context.transcript:
+                response["transcript"] = context.transcript
+
+        return response
     except Exception as e:
         logger.warning(f"Failed to get call from VAPI: {e}")
         # If we can't find the call, assume it's ended
@@ -284,3 +291,39 @@ async def vapi_health() -> dict[str, Any]:
         "configured": bool(vapi_client.api_key),
         "webhook_secret_configured": bool(vapi_client.webhook_secret),
     }
+
+
+@router.get("/calls/{call_id}/events")
+async def call_events_stream(call_id: str) -> StreamingResponse:
+    """
+    Server-Sent Events stream for real-time call status updates.
+
+    Subscribe to this endpoint to receive immediate updates when:
+    - Call status changes (ringing, in-progress, etc.)
+    - Call ends (with transcript, summary, duration, etc.)
+
+    This is more efficient than polling the call status endpoint.
+
+    Example usage (JavaScript):
+    ```javascript
+    const eventSource = new EventSource(`/api/v1/vapi/calls/${callId}/events`);
+    eventSource.addEventListener('call_status', (event) => {
+        const data = JSON.parse(event.data);
+        if (!data.is_active) {
+            // Call ended
+            eventSource.close();
+        }
+    });
+    ```
+    """
+    event_manager = get_call_event_manager()
+
+    return StreamingResponse(
+        call_event_stream(call_id, event_manager),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # Disable nginx buffering
+        },
+    )

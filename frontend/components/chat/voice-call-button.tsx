@@ -13,6 +13,7 @@ import { useVapi, VapiMessage } from "@/lib/vapi";
 import { cn } from "@/lib/utils";
 import { VoiceCallOptionsDialog } from "./voice-call-options-dialog";
 import { voiceApi } from "@/lib/api";
+import { useCallEvents } from "@/lib/use-call-events";
 
 interface CallEndData {
   transcript?: string;
@@ -52,7 +53,7 @@ export function VoiceCallButton({
   const [isCallingPhone, setIsCallingPhone] = React.useState(false);
   const [outboundCallId, setOutboundCallId] = React.useState<string | null>(null);
   const [outboundCallStatus, setOutboundCallStatus] = React.useState<string>("calling");
-  const pollingIntervalRef = React.useRef<NodeJS.Timeout | null>(null);
+  const eventSourceRef = React.useRef<EventSource | null>(null);
 
   const handleMessage = React.useCallback(
     (message: VapiMessage) => {
@@ -83,32 +84,41 @@ export function VoiceCallButton({
     onCallEnd: () => onCallEnd?.(),
   });
 
-  // Poll for outbound call status
+  // Subscribe to call status updates via Server-Sent Events (SSE)
+  // This is more efficient than polling and provides immediate updates
   React.useEffect(() => {
     if (!outboundCallId) {
-      // Clear polling when no outbound call
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
+      // Close SSE connection when no outbound call
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
       }
       return;
     }
 
-    // Poll every 2 seconds
-    const pollCallStatus = async () => {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const sseUrl = `${apiUrl}/api/v1/vapi/calls/${outboundCallId}/events`;
+
+    console.log("[VoiceCall] Connecting to SSE stream:", sseUrl);
+
+    const eventSource = new EventSource(sseUrl);
+    eventSourceRef.current = eventSource;
+
+    eventSource.addEventListener("call_status", (event) => {
       try {
-        const status = await voiceApi.getCallStatus(outboundCallId);
-        setOutboundCallStatus(status.status);
+        const data = JSON.parse(event.data);
+        console.log("[VoiceCall] SSE event received:", data);
+
+        // Update status
+        setOutboundCallStatus(data.status);
 
         // Check if call ended
-        if (!status.is_active) {
-          console.log("Outbound call ended:", status);
+        if (!data.is_active || data.event_type === "ended") {
+          console.log("[VoiceCall] Call ended via SSE:", data);
 
-          // Clear polling
-          if (pollingIntervalRef.current) {
-            clearInterval(pollingIntervalRef.current);
-            pollingIntervalRef.current = null;
-          }
+          // Close SSE connection
+          eventSource.close();
+          eventSourceRef.current = null;
 
           // Clear outbound call state
           setOutboundCallId(null);
@@ -116,37 +126,59 @@ export function VoiceCallButton({
 
           // Notify parent with call data including AI-generated summary
           onCallEnd?.({
-            transcript: typeof status.transcript === 'string' ? status.transcript : JSON.stringify(status.transcript),
-            summary: status.summary,
-            outcome: status.outcome,
-            key_topics: status.key_topics,
-            duration: status.duration_seconds,
-            recording_url: status.recording_url,
+            transcript: typeof data.transcript === "string"
+              ? data.transcript
+              : JSON.stringify(data.transcript),
+            summary: data.summary,
+            outcome: data.outcome,
+            key_topics: data.key_topics,
+            duration: data.duration_seconds,
+            recording_url: data.recording_url,
           });
         }
       } catch (error) {
-        console.error("Failed to poll call status:", error);
-        // If polling fails repeatedly, assume call ended
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
-        setOutboundCallId(null);
-        setOutboundCallStatus("calling");
-        onCallEnd?.();
+        console.error("[VoiceCall] Error parsing SSE event:", error);
+      }
+    });
+
+    eventSource.onerror = (error) => {
+      console.error("[VoiceCall] SSE error:", error);
+
+      // If connection closed, fall back to polling the status once
+      if (eventSource.readyState === EventSource.CLOSED) {
+        console.log("[VoiceCall] SSE connection closed, checking call status...");
+
+        // Check call status one more time via API
+        voiceApi.getCallStatus(outboundCallId).then((status) => {
+          if (!status.is_active) {
+            console.log("[VoiceCall] Call already ended:", status);
+            setOutboundCallId(null);
+            setOutboundCallStatus("calling");
+            onCallEnd?.({
+              transcript: typeof status.transcript === "string"
+                ? status.transcript
+                : JSON.stringify(status.transcript),
+              summary: status.summary,
+              outcome: status.outcome,
+              key_topics: status.key_topics,
+              duration: status.duration_seconds,
+              recording_url: status.recording_url,
+            });
+          }
+        }).catch((err) => {
+          console.error("[VoiceCall] Failed to check call status:", err);
+          // Assume call ended if we can't check
+          setOutboundCallId(null);
+          setOutboundCallStatus("calling");
+          onCallEnd?.();
+        });
       }
     };
 
-    // Start polling immediately
-    pollCallStatus();
-
-    // Then poll every 2 seconds
-    pollingIntervalRef.current = setInterval(pollCallStatus, 2000);
-
     return () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
       }
     };
   }, [outboundCallId, onCallEnd]);
@@ -196,9 +228,9 @@ export function VoiceCallButton({
         console.error("Error ending call (may already be ended):", error);
       }
       // Always clear state, whether end succeeded or call was already ended
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
       }
       setOutboundCallId(null);
       setOutboundCallStatus("calling");

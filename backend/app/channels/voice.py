@@ -27,6 +27,7 @@ from app.integrations.vapi import get_vapi_client, VAPIClient
 from app.agents.orchestrator import get_orchestrator
 from app.agents.base import CustomerInfo, TenantInfo
 from app.core.config import settings
+from app.channels.call_events import get_call_event_manager
 
 logger = logging.getLogger(__name__)
 
@@ -470,6 +471,18 @@ class VoiceChannelHandler(ChannelHandler):
         # Clean up context and get call context data
         context = self.end_call(call_id)
 
+        # Broadcast call ended event to SSE subscribers
+        event_manager = get_call_event_manager()
+        await event_manager.publish_call_ended(
+            call_id=call_id,
+            ended_reason=call_record.get("endedReason"),
+            duration_seconds=call_record.get("durationSeconds"),
+            transcript=call_record.get("transcript"),
+            summary=call_record.get("summary"),
+            recording_url=call_record.get("recordingUrl"),
+            cost=call_record.get("cost"),
+        )
+
         # Save call to database
         await self._save_call_to_database(call_id, call_record, context)
 
@@ -553,6 +566,13 @@ class VoiceChannelHandler(ChannelHandler):
         logger.info(f"Call {call_id} hung up")
         self.end_call(call_id)
 
+        # Broadcast hang event to SSE subscribers
+        event_manager = get_call_event_manager()
+        await event_manager.publish_call_ended(
+            call_id=call_id,
+            ended_reason="hang",
+        )
+
         return {"status": "ok"}
 
     async def _handle_speech_update(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -563,9 +583,20 @@ class VoiceChannelHandler(ChannelHandler):
     async def _handle_status_update(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Handle call status updates."""
         call_data = payload.get("message", {}).get("call", {})
+        call_id = call_data.get("id")
         status = payload.get("message", {}).get("status")
 
-        logger.debug(f"Call status update: {status}")
+        logger.info(f"Call {call_id} status update: {status}")
+
+        # Broadcast status update to SSE subscribers
+        event_manager = get_call_event_manager()
+        is_active = status not in ("ended", "failed")
+        await event_manager.publish_call_status(
+            call_id=call_id,
+            status=status,
+            is_active=is_active,
+        )
+
         return {"status": "ok"}
 
     # -------------------------------------------------------------------------

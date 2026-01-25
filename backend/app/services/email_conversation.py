@@ -314,7 +314,7 @@ class EmailConversationService:
 
         return {
             "conversation_id": str(conversation.id),
-            "status": conversation.status.value if conversation.status else "unknown",
+            "status": conversation.status.value if hasattr(conversation.status, 'value') else (conversation.status or "unknown"),
             "channel": "email",
             "recipient_email": conversation.conversation_metadata.get("recipient_email"),
             "subject": conversation.conversation_metadata.get("subject"),
@@ -370,7 +370,7 @@ class EmailConversationService:
         return [
             {
                 "id": str(conv.id),
-                "status": conv.status.value if conv.status else "unknown",
+                "status": conv.status.value if hasattr(conv.status, 'value') else (conv.status or "unknown"),
                 "recipient_email": conv.conversation_metadata.get("recipient_email"),
                 "subject": conv.conversation_metadata.get("subject"),
                 "customer_name": conv.customer.full_name if conv.customer else None,
