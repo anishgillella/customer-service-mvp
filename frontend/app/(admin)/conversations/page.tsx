@@ -1,8 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { ChatContainer } from "@/components/chat";
-import { ChatMessageProps } from "@/components/chat/chat-message";
+import { ConversationSidebar } from "@/components/chat/conversation-sidebar";
+import { ModernChatMessage, ModernChatMessageProps } from "@/components/chat/modern-chat-message";
+import { CustomerPanel } from "@/components/chat/customer-panel";
+import { VoiceCallBanner } from "@/components/chat/voice-call-banner";
+import { VoiceCallButton } from "@/components/chat/voice-call-button";
 import {
   conversationsApi,
   voiceApi,
@@ -12,36 +15,46 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Plus,
-  RefreshCw,
   MessageSquare,
-  Clock,
-  User,
-  ChevronRight,
-  Trash2,
-  Pencil,
-  X,
-  Save,
+  Send,
+  Loader2,
+  Sparkles,
   Phone,
-  PhoneOutgoing,
+  PanelRightOpen,
+  PanelRightClose,
+  Crown,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+interface CallSummaryData {
+  transcript?: string;
+  summary?: string;
+  outcome?: string;
+  key_topics?: string[];
+  duration?: number;
+  recording_url?: string;
+  timestamp: Date;
+}
 
 interface ConversationState {
   conversationId: string | null;
   currentAgent: string;
-  messages: ChatMessageProps[];
+  messages: ModernChatMessageProps[];
   frustrationLevel: number;
   isLoading: boolean;
 }
 
 export default function ConversationsPage() {
   const { user } = useAuth();
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLTextAreaElement>(null);
+
   const [state, setState] = React.useState<ConversationState>({
     conversationId: null,
     currentAgent: "main_support",
@@ -50,43 +63,45 @@ export default function ConversationsPage() {
     isLoading: false,
   });
 
-  const [conversationList, setConversationList] = React.useState<
-    ConversationListItem[]
-  >([]);
+  const [conversationList, setConversationList] = React.useState<ConversationListItem[]>([]);
   const [listLoading, setListLoading] = React.useState(false);
-
-  const [customerInfo, setCustomerInfo] = React.useState({
-    name: "",
-    email: "",
-    phone: "",
-    loyaltyTier: "",
-    isVip: false,
-  });
-
-  const [bookingPnr, setBookingPnr] = React.useState("");
   const [showNewConversation, setShowNewConversation] = React.useState(false);
-  const [showEditPanel, setShowEditPanel] = React.useState(false);
-  const [editingCustomer, setEditingCustomer] = React.useState({
-    name: "",
-    email: "",
-    phone: "",
-    loyaltyTier: "",
-    bookingPnr: "",
-  });
-  const [deleteConfirmId, setDeleteConfirmId] = React.useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = React.useState(false);
-  const [isSaving, setIsSaving] = React.useState(false);
-  const [isCallingCustomer, setIsCallingCustomer] = React.useState(false);
-  const [activeCallId, setActiveCallId] = React.useState<string | null>(null);
+  const [showCustomerPanel, setShowCustomerPanel] = React.useState(true);
+  const [inputValue, setInputValue] = React.useState("");
 
-  // Store current conversation's customer details and booking PNR
+  // Customer info states
   const [currentCustomerDetails, setCurrentCustomerDetails] = React.useState<CustomerDetails | null>(null);
   const [currentBookingPnr, setCurrentBookingPnr] = React.useState<string | null>(null);
 
-  // Load conversation list
+  // New conversation form
+  const [newCustomerInfo, setNewCustomerInfo] = React.useState({
+    name: "",
+    email: "",
+    phone: "",
+    loyaltyTier: "",
+  });
+  const [newBookingPnr, setNewBookingPnr] = React.useState("");
+
+  // Call states
+  const [callSummaries, setCallSummaries] = React.useState<CallSummaryData[]>([]);
+  const [isVoiceCallActive, setIsVoiceCallActive] = React.useState(false);
+  const [activeCallId, setActiveCallId] = React.useState<string | null>(null);
+  const [callStatus, setCallStatus] = React.useState("connecting");
+  const [isCallingCustomer, setIsCallingCustomer] = React.useState(false);
+
+  // Delete confirmation
+  const [deleteConfirmId, setDeleteConfirmId] = React.useState<string | null>(null);
+
+  // Auto-scroll to bottom when messages change
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [state.messages, callSummaries]);
+
+  // Load conversations
   const loadConversations = React.useCallback(async () => {
     if (!user?.tenantId) return;
-
     setListLoading(true);
     try {
       const response = await conversationsApi.list(user.tenantId);
@@ -105,11 +120,9 @@ export default function ConversationsPage() {
   // Load conversation history
   const loadConversationHistory = async (conversationId: string) => {
     setState((prev) => ({ ...prev, isLoading: true }));
-
     try {
       const history = await conversationsApi.getHistory(conversationId);
-
-      const messages: ChatMessageProps[] = history.messages.map((msg) => ({
+      const messages: ModernChatMessageProps[] = history.messages.map((msg) => ({
         role: msg.role as "customer" | "agent" | "system",
         content: msg.content,
         agentType: msg.agent_type || undefined,
@@ -125,37 +138,36 @@ export default function ConversationsPage() {
         isLoading: false,
       });
 
-      // Store customer details and booking PNR for editing
       setCurrentCustomerDetails(history.customer || null);
       setCurrentBookingPnr(history.booking_pnr || null);
-
       setShowNewConversation(false);
+      setCallSummaries([]); // Reset call summaries for new conversation
     } catch (error) {
       console.error("Failed to load conversation history:", error);
       setState((prev) => ({ ...prev, isLoading: false }));
     }
   };
 
+  // Start new conversation
   const startNewConversation = async () => {
     if (!user?.tenantId) return;
-
     setState((prev) => ({ ...prev, isLoading: true }));
 
     try {
-      const customer = customerInfo.name
+      const customer = newCustomerInfo.name
         ? {
-            name: customerInfo.name || undefined,
-            email: customerInfo.email || undefined,
-            phone: customerInfo.phone || undefined,
-            loyalty_tier: customerInfo.loyaltyTier || undefined,
-            is_vip: customerInfo.isVip,
+            name: newCustomerInfo.name || undefined,
+            email: newCustomerInfo.email || undefined,
+            phone: newCustomerInfo.phone || undefined,
+            loyalty_tier: newCustomerInfo.loyaltyTier || undefined,
+            is_vip: ["platinum", "diamond"].includes(newCustomerInfo.loyaltyTier),
           }
         : undefined;
 
       const response = await conversationsApi.create({
         tenant_id: user.tenantId,
         customer,
-        booking_pnr: bookingPnr || undefined,
+        booking_pnr: newBookingPnr || undefined,
       });
 
       setState({
@@ -166,21 +178,39 @@ export default function ConversationsPage() {
         isLoading: false,
       });
 
+      setCurrentCustomerDetails(customer ? {
+        id: null,
+        name: customer.name || null,
+        email: customer.email || null,
+        phone: customer.phone || null,
+        loyalty_tier: customer.loyalty_tier || null,
+        loyalty_number: null,
+        is_vip: customer.is_vip || false,
+      } : null);
+      setCurrentBookingPnr(newBookingPnr || null);
       setShowNewConversation(false);
-
-      // Refresh the list to include new conversation
+      setCallSummaries([]);
       loadConversations();
+
+      // Reset form
+      setNewCustomerInfo({ name: "", email: "", phone: "", loyaltyTier: "" });
+      setNewBookingPnr("");
     } catch (error) {
       console.error("Failed to start conversation:", error);
       setState((prev) => ({ ...prev, isLoading: false }));
     }
   };
 
-  const sendMessage = async (content: string) => {
-    if (!state.conversationId) return;
+  // Send message
+  const sendMessage = async () => {
+    const content = inputValue.trim();
+    if (!content || !state.conversationId) return;
 
-    // Add user message immediately
-    const userMessage: ChatMessageProps = {
+    // Clear input immediately
+    setInputValue("");
+
+    // Add user message
+    const userMessage: ModernChatMessageProps = {
       role: "customer",
       content,
       timestamp: new Date().toISOString(),
@@ -198,8 +228,7 @@ export default function ConversationsPage() {
         content
       );
 
-      // Add agent response
-      const agentMessage: ChatMessageProps = {
+      const agentMessage: ModernChatMessageProps = {
         role: "agent",
         content: response.content,
         agentType: response.agent_type,
@@ -207,9 +236,9 @@ export default function ConversationsPage() {
         toolCalls: response.tool_calls,
       };
 
-      // Check for handoff
+      // Handle handoff
       if (response.handoff_to) {
-        const systemMessage: ChatMessageProps = {
+        const systemMessage: ModernChatMessageProps = {
           role: "system",
           content: `Transferred to ${response.handoff_to.replace("_", " ")}`,
           timestamp: new Date().toISOString(),
@@ -231,9 +260,9 @@ export default function ConversationsPage() {
         }));
       }
 
-      // Check for escalation
+      // Handle escalation
       if (response.escalated_to_human) {
-        const escalationMessage: ChatMessageProps = {
+        const escalationMessage: ModernChatMessageProps = {
           role: "system",
           content: `Escalated to human agent. Ticket: ${response.escalation_ticket_id}`,
           timestamp: new Date().toISOString(),
@@ -244,11 +273,10 @@ export default function ConversationsPage() {
         }));
       }
 
-      // Refresh conversation list to update last message preview
       loadConversations();
     } catch (error) {
       console.error("Failed to send message:", error);
-      const errorMessage: ChatMessageProps = {
+      const errorMessage: ModernChatMessageProps = {
         role: "system",
         content: "Failed to send message. Please try again.",
         timestamp: new Date().toISOString(),
@@ -261,37 +289,19 @@ export default function ConversationsPage() {
     }
   };
 
-  const resetToNewConversation = () => {
-    setState({
-      conversationId: null,
-      currentAgent: "main_support",
-      messages: [],
-      frustrationLevel: 0,
-      isLoading: false,
-    });
-    setCustomerInfo({
-      name: "",
-      email: "",
-      phone: "",
-      loyaltyTier: "",
-      isVip: false,
-    });
-    setBookingPnr("");
-    setShowNewConversation(true);
-    setShowEditPanel(false);
+  // Handle keyboard submit
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
   };
 
   // Delete conversation
   const deleteConversation = async (conversationId: string) => {
-    setIsDeleting(true);
     try {
-      const result = await conversationsApi.delete(conversationId);
-      console.log("Deleted conversation:", result.analytics);
-
-      // Refresh list
+      await conversationsApi.delete(conversationId);
       await loadConversations();
-
-      // Clear current conversation if it was deleted
       if (state.conversationId === conversationId) {
         setState({
           conversationId: null,
@@ -301,71 +311,68 @@ export default function ConversationsPage() {
           isLoading: false,
         });
       }
-
       setDeleteConfirmId(null);
     } catch (error) {
       console.error("Failed to delete conversation:", error);
-    } finally {
-      setIsDeleting(false);
     }
-  };
-
-  // Open edit panel for current conversation
-  const openEditPanel = () => {
-    // Use stored customer details from conversation history
-    setEditingCustomer({
-      name: currentCustomerDetails?.name || "",
-      email: currentCustomerDetails?.email || "",
-      phone: currentCustomerDetails?.phone || "",
-      loyaltyTier: currentCustomerDetails?.loyalty_tier || "",
-      bookingPnr: currentBookingPnr || "",
-    });
-    setShowEditPanel(true);
   };
 
   // Save customer updates
-  const saveCustomerUpdates = async () => {
+  const saveCustomerUpdates = async (data: {
+    name?: string;
+    email?: string;
+    phone?: string;
+    loyaltyTier?: string;
+    bookingPnr?: string;
+  }) => {
     if (!state.conversationId) return;
 
-    setIsSaving(true);
-    try {
-      await conversationsApi.updateConversationCustomer(state.conversationId, {
-        name: editingCustomer.name || undefined,
-        email: editingCustomer.email || undefined,
-        phone: editingCustomer.phone || undefined,
-        loyalty_tier: editingCustomer.loyaltyTier || undefined,
-        booking_pnr: editingCustomer.bookingPnr || undefined,
-      });
+    await conversationsApi.updateConversationCustomer(state.conversationId, {
+      name: data.name || undefined,
+      email: data.email || undefined,
+      phone: data.phone || undefined,
+      loyalty_tier: data.loyaltyTier || undefined,
+      booking_pnr: data.bookingPnr || undefined,
+    });
 
-      // Update stored customer details so edit panel shows correct values next time
-      setCurrentCustomerDetails({
-        id: currentCustomerDetails?.id || null,
-        name: editingCustomer.name || null,
-        email: editingCustomer.email || null,
-        phone: editingCustomer.phone || null,
-        loyalty_tier: editingCustomer.loyaltyTier || null,
-        loyalty_number: currentCustomerDetails?.loyalty_number || null,
-        is_vip: ["platinum", "diamond"].includes(editingCustomer.loyaltyTier),
-      });
-      setCurrentBookingPnr(editingCustomer.bookingPnr || null);
-
-      // Refresh list to show updated name
-      await loadConversations();
-      setShowEditPanel(false);
-    } catch (error) {
-      console.error("Failed to update customer:", error);
-    } finally {
-      setIsSaving(false);
-    }
+    setCurrentCustomerDetails({
+      id: currentCustomerDetails?.id || null,
+      name: data.name || null,
+      email: data.email || null,
+      phone: data.phone || null,
+      loyalty_tier: data.loyaltyTier || null,
+      loyalty_number: currentCustomerDetails?.loyalty_number || null,
+      is_vip: ["platinum", "diamond"].includes(data.loyaltyTier || ""),
+    });
+    setCurrentBookingPnr(data.bookingPnr || null);
+    await loadConversations();
   };
 
-  // Initiate outbound call to customer
-  const initiateOutboundCall = async () => {
-    const phoneNumber = currentCustomerDetails?.phone || editingCustomer.phone;
-    if (!phoneNumber) {
-      alert("Customer phone number is required to make a call");
-      return;
+  // Voice call handlers
+  const handleVoiceCallStart = React.useCallback(() => {
+    setIsVoiceCallActive(true);
+  }, []);
+
+  const handleVoiceCallEnd = React.useCallback((callData?: {
+    transcript?: string;
+    summary?: string;
+    outcome?: string;
+    key_topics?: string[];
+    duration?: number;
+    recording_url?: string;
+  }) => {
+    setIsVoiceCallActive(false);
+    setActiveCallId(null);
+    setCallStatus("connecting");
+
+    if (callData && (callData.transcript || callData.summary)) {
+      setCallSummaries((prev) => [...prev, { ...callData, timestamp: new Date() }]);
     }
+  }, []);
+
+  const initiateOutboundCall = async () => {
+    const phoneNumber = currentCustomerDetails?.phone;
+    if (!phoneNumber) return;
 
     setIsCallingCustomer(true);
     try {
@@ -373,292 +380,155 @@ export default function ConversationsPage() {
         phone_number: phoneNumber,
         reason: "proactive_support",
         context: {
-          customer_name: currentCustomerDetails?.name || editingCustomer.name || undefined,
-          booking_pnr: currentBookingPnr || editingCustomer.bookingPnr || undefined,
+          customer_name: currentCustomerDetails?.name || undefined,
+          booking_pnr: currentBookingPnr || undefined,
           airline: "SkyWay Airlines",
         },
         tenant_id: user?.tenantId,
       });
 
       setActiveCallId(result.call_id);
-      console.log("Outbound call initiated:", result);
+      setIsVoiceCallActive(true);
+      setCallStatus("connecting");
 
-      // Add system message to chat
+      // Add system message
       setState((prev) => ({
         ...prev,
         messages: [
           ...prev.messages,
           {
             role: "system" as const,
-            content: `📞 Outbound call initiated to ${phoneNumber}`,
+            content: `Calling ${currentCustomerDetails?.name || "customer"}...`,
             timestamp: new Date().toISOString(),
           },
         ],
       }));
     } catch (error) {
-      console.error("Failed to initiate outbound call:", error);
-      alert("Failed to initiate call. Make sure VAPI phone number is configured.");
+      console.error("Failed to initiate call:", error);
     } finally {
       setIsCallingCustomer(false);
     }
   };
 
-  // Handle voice call transcripts
-  const handleVoiceTranscript = React.useCallback(
-    (role: "user" | "assistant", text: string) => {
-      const message: ChatMessageProps = {
-        role: role === "user" ? "customer" : "agent",
-        content: text,
-        agentType: role === "assistant" ? state.currentAgent : undefined,
-        timestamp: new Date().toISOString(),
-      };
-
-      setState((prev) => ({
-        ...prev,
-        messages: [...prev.messages, message],
-      }));
-    },
-    [state.currentAgent]
-  );
-
-  const formatTime = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMs / 3600000);
-    const diffDays = Math.floor(diffMs / 86400000);
-
-    if (diffMins < 1) return "Just now";
-    if (diffMins < 60) return `${diffMins}m ago`;
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays < 7) return `${diffDays}d ago`;
-    return date.toLocaleDateString();
+  // Reset to show new conversation form
+  const showNewConversationForm = () => {
+    setState({
+      conversationId: null,
+      currentAgent: "main_support",
+      messages: [],
+      frustrationLevel: 0,
+      isLoading: false,
+    });
+    setCurrentCustomerDetails(null);
+    setCurrentBookingPnr(null);
+    setCallSummaries([]);
+    setShowNewConversation(true);
   };
 
+  const isVip = ["platinum", "diamond"].includes(
+    currentCustomerDetails?.loyalty_tier || newCustomerInfo.loyaltyTier || ""
+  );
+
   return (
-    <div className="flex h-[calc(100vh-120px)] gap-6">
-      {/* Conversation List Sidebar */}
-      <Card className="w-80 flex flex-col shrink-0">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">Conversations</CardTitle>
-            <div className="flex gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={loadConversations}
-                disabled={listLoading}
-              >
-                <RefreshCw
-                  className={`h-4 w-4 ${listLoading ? "animate-spin" : ""}`}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={resetToNewConversation}
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="flex-1 p-0 overflow-hidden">
-          <ScrollArea className="h-full">
-            <div className="px-4 pb-4 space-y-2">
-              {conversationList.length === 0 && !listLoading && (
-                <div className="text-center py-8 text-muted-foreground">
-                  <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                  <p className="text-sm">No conversations yet</p>
-                </div>
-              )}
+    <div className="flex h-[calc(100vh-64px)] bg-slate-100 dark:bg-slate-950">
+      {/* Sidebar */}
+      <ConversationSidebar
+        conversations={conversationList}
+        selectedId={state.conversationId}
+        onSelect={loadConversationHistory}
+        onNewConversation={showNewConversationForm}
+        onDelete={(id) => {
+          if (deleteConfirmId === id) {
+            deleteConversation(id);
+          } else {
+            setDeleteConfirmId(id);
+          }
+        }}
+        onRefresh={loadConversations}
+        isLoading={listLoading}
+      />
 
-              {conversationList.map((conv) => (
-                <div
-                  key={conv.id}
-                  className={`relative group p-3 rounded-lg border transition-colors hover:bg-accent ${
-                    state.conversationId === conv.id
-                      ? "bg-accent border-primary"
-                      : "border-transparent"
-                  }`}
-                >
-                  {/* Delete confirmation overlay */}
-                  {deleteConfirmId === conv.id && (
-                    <div className="absolute inset-0 bg-background/95 rounded-lg flex flex-col items-center justify-center z-10 p-2">
-                      <p className="text-xs text-center mb-2">Delete this conversation?</p>
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => deleteConversation(conv.id)}
-                          disabled={isDeleting}
-                          className="h-7 text-xs"
-                        >
-                          {isDeleting ? "..." : "Delete"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setDeleteConfirmId(null)}
-                          disabled={isDeleting}
-                          className="h-7 text-xs"
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  <button
-                    onClick={() => loadConversationHistory(conv.id)}
-                    className="w-full text-left"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <User className="h-3 w-3 text-muted-foreground shrink-0" />
-                          <span className="font-medium text-sm truncate">
-                            {conv.customer_name || "Anonymous"}
-                          </span>
-                        </div>
-                        {conv.last_message_preview && (
-                          <p className="text-xs text-muted-foreground mt-1 truncate">
-                            {conv.last_message_preview}
-                          </p>
-                        )}
-                      </div>
-                      <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                    </div>
-                    <div className="flex items-center justify-between mt-2">
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <Clock className="h-3 w-3" />
-                        {formatTime(conv.started_at)}
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Badge
-                          variant={
-                            conv.status === "active" ? "default" : "secondary"
-                          }
-                          className="text-xs px-1.5 py-0"
-                        >
-                          {conv.status}
-                        </Badge>
-                        <Badge variant="outline" className="text-xs px-1.5 py-0">
-                          {conv.message_count}
-                        </Badge>
-                      </div>
-                    </div>
-                  </button>
-
-                  {/* Action buttons - show on hover */}
-                  <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6"
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        await loadConversationHistory(conv.id);
-                        // Need to wait a tick for state to update
-                        setTimeout(() => openEditPanel(), 100);
-                      }}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6 text-destructive hover:text-destructive"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteConfirmId(conv.id);
-                      }}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </ScrollArea>
-        </CardContent>
-      </Card>
-
-      {/* Main Content Area */}
+      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {showNewConversation || (!state.conversationId && conversationList.length === 0) ? (
+        {/* Voice Call Banner */}
+        <VoiceCallBanner
+          isActive={isVoiceCallActive}
+          customerName={currentCustomerDetails?.name}
+          callStatus={callStatus}
+          onEndCall={() => {
+            if (activeCallId) {
+              voiceApi.endCall(activeCallId).catch(console.error);
+            }
+            handleVoiceCallEnd();
+          }}
+        />
+
+        {showNewConversation ? (
           // New Conversation Form
-          <Card className="flex-1">
-            <CardHeader>
-              <CardTitle>Start New Conversation</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="grid gap-6 md:grid-cols-2 max-w-2xl">
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="name">Customer Name</Label>
+          <div className="flex-1 flex items-center justify-center p-8">
+            <div className="w-full max-w-lg">
+              <div className="text-center mb-8">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center mx-auto mb-4 shadow-lg">
+                  <Sparkles className="h-8 w-8 text-white" />
+                </div>
+                <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
+                  Start New Conversation
+                </h2>
+                <p className="text-slate-500 dark:text-slate-400 mt-2">
+                  Enter customer details to begin
+                </p>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label className="text-sm text-slate-600 dark:text-slate-400">Name</Label>
                     <Input
-                      id="name"
                       placeholder="John Doe"
-                      value={customerInfo.name}
+                      value={newCustomerInfo.name}
                       onChange={(e) =>
-                        setCustomerInfo((prev) => ({
-                          ...prev,
-                          name: e.target.value,
-                        }))
+                        setNewCustomerInfo((p) => ({ ...p, name: e.target.value }))
                       }
+                      className="mt-1"
                     />
                   </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="email">Email</Label>
+                  <div>
+                    <Label className="text-sm text-slate-600 dark:text-slate-400">Phone</Label>
                     <Input
-                      id="email"
-                      type="email"
-                      placeholder="john@example.com"
-                      value={customerInfo.email}
-                      onChange={(e) =>
-                        setCustomerInfo((prev) => ({
-                          ...prev,
-                          email: e.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="phone">Phone</Label>
-                    <Input
-                      id="phone"
                       placeholder="+1 234 567 8900"
-                      value={customerInfo.phone}
+                      value={newCustomerInfo.phone}
                       onChange={(e) =>
-                        setCustomerInfo((prev) => ({
-                          ...prev,
-                          phone: e.target.value,
-                        }))
+                        setNewCustomerInfo((p) => ({ ...p, phone: e.target.value }))
                       }
+                      className="mt-1"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="loyalty">Loyalty Tier</Label>
+                <div>
+                  <Label className="text-sm text-slate-600 dark:text-slate-400">Email</Label>
+                  <Input
+                    type="email"
+                    placeholder="john@example.com"
+                    value={newCustomerInfo.email}
+                    onChange={(e) =>
+                      setNewCustomerInfo((p) => ({ ...p, email: e.target.value }))
+                    }
+                    className="mt-1"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label className="text-sm text-slate-600 dark:text-slate-400">
+                      Loyalty Tier
+                    </Label>
                     <select
-                      id="loyalty"
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      value={customerInfo.loyaltyTier}
+                      value={newCustomerInfo.loyaltyTier}
                       onChange={(e) =>
-                        setCustomerInfo((prev) => ({
-                          ...prev,
-                          loyaltyTier: e.target.value,
-                          isVip:
-                            e.target.value === "platinum" ||
-                            e.target.value === "diamond",
-                        }))
+                        setNewCustomerInfo((p) => ({ ...p, loyaltyTier: e.target.value }))
                       }
+                      className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     >
                       <option value="">None</option>
                       <option value="bronze">Bronze</option>
@@ -668,259 +538,208 @@ export default function ConversationsPage() {
                       <option value="diamond">Diamond</option>
                     </select>
                   </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="pnr">Booking PNR</Label>
+                  <div>
+                    <Label className="text-sm text-slate-600 dark:text-slate-400">
+                      Booking PNR
+                    </Label>
                     <Input
-                      id="pnr"
                       placeholder="ABC123"
-                      value={bookingPnr}
-                      onChange={(e) =>
-                        setBookingPnr(e.target.value.toUpperCase())
-                      }
+                      value={newBookingPnr}
+                      onChange={(e) => setNewBookingPnr(e.target.value.toUpperCase())}
+                      className="mt-1 font-mono"
                     />
                   </div>
+                </div>
 
-                  {customerInfo.isVip && (
-                    <Badge variant="secondary" className="w-full justify-center">
-                      VIP Customer
+                {isVip && (
+                  <div className="flex items-center gap-2 p-3 bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-950/50 dark:to-yellow-950/50 rounded-lg">
+                    <Crown className="h-5 w-5 text-amber-500" />
+                    <span className="text-sm font-medium text-amber-700 dark:text-amber-300">
+                      VIP Customer - Priority Support
+                    </span>
+                  </div>
+                )}
+
+                <Button
+                  className="w-full bg-indigo-600 hover:bg-indigo-700 h-11"
+                  onClick={startNewConversation}
+                  disabled={state.isLoading}
+                >
+                  {state.isLoading ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4 mr-2" />
+                  )}
+                  Start Conversation
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : state.conversationId ? (
+          // Chat Interface
+          <div className="flex-1 flex min-h-0">
+            {/* Chat Area */}
+            <div className="flex-1 flex flex-col bg-white dark:bg-slate-900">
+              {/* Chat Header */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                    <MessageSquare className="h-5 w-5 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-slate-900 dark:text-slate-100">
+                      {currentCustomerDetails?.name || "Conversation"}
+                    </h3>
+                    <p className="text-sm text-slate-500">
+                      {state.currentAgent.replace("_", " ")}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {/* Voice Call Button */}
+                  <VoiceCallButton
+                    size="sm"
+                    onCallStart={handleVoiceCallStart}
+                    onCallEnd={handleVoiceCallEnd}
+                    onOutboundCallStart={(callId) => {
+                      setActiveCallId(callId);
+                      setIsVoiceCallActive(true);
+                    }}
+                    customerPhone={currentCustomerDetails?.phone}
+                    customerName={currentCustomerDetails?.name}
+                    bookingPnr={currentBookingPnr}
+                    tenantId={user?.tenantId}
+                  />
+
+                  {/* Frustration Indicator */}
+                  {state.frustrationLevel > 0 && (
+                    <Badge
+                      className={cn(
+                        "ml-2",
+                        state.frustrationLevel >= 0.7
+                          ? "bg-red-100 text-red-700"
+                          : state.frustrationLevel >= 0.4
+                          ? "bg-amber-100 text-amber-700"
+                          : "bg-slate-100 text-slate-700"
+                      )}
+                    >
+                      {Math.round(state.frustrationLevel * 100)}% Frustration
                     </Badge>
                   )}
 
-                  <Button className="w-full" onClick={startNewConversation}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    Start Conversation
+                  {/* Toggle Customer Panel */}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setShowCustomerPanel(!showCustomerPanel)}
+                    className="ml-2"
+                  >
+                    {showCustomerPanel ? (
+                      <PanelRightClose className="h-5 w-5" />
+                    ) : (
+                      <PanelRightOpen className="h-5 w-5" />
+                    )}
                   </Button>
                 </div>
               </div>
-            </CardContent>
-          </Card>
-        ) : state.conversationId ? (
-          // Chat Interface with Edit Panel
-          <div className="flex-1 flex gap-4">
-            <div className="flex-1 min-w-0">
-              <ChatContainer
-                messages={state.messages}
-                onSendMessage={sendMessage}
-                isLoading={state.isLoading}
-                currentAgent={state.currentAgent}
-                frustrationLevel={state.frustrationLevel}
-                conversationId={state.conversationId}
-                onVoiceTranscript={handleVoiceTranscript}
-                customerPhone={currentCustomerDetails?.phone}
-                customerName={currentCustomerDetails?.name}
-                bookingPnr={currentBookingPnr}
-                tenantId={user?.tenantId}
-                onOutboundCallStart={(callId) => {
-                  setActiveCallId(callId);
-                  setState((prev) => ({
-                    ...prev,
-                    messages: [
-                      ...prev.messages,
-                      {
-                        role: "system" as const,
-                        content: `Calling ${currentCustomerDetails?.name || "customer"} on their phone...`,
-                        timestamp: new Date().toISOString(),
-                      },
-                    ],
-                  }));
-                }}
-                onOutboundCallEnd={() => {
-                  setActiveCallId(null);
-                }}
-              />
+
+              {/* Messages */}
+              <ScrollArea className="flex-1 p-6" ref={scrollRef}>
+                {state.messages.length === 0 && callSummaries.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-full text-center">
+                    <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-4">
+                      <MessageSquare className="h-8 w-8 text-slate-400" />
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-400 font-medium">
+                      No messages yet
+                    </p>
+                    <p className="text-sm text-slate-500 mt-1">
+                      Send a message to start the conversation
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {state.messages.map((message, index) => (
+                      <ModernChatMessage key={index} {...message} />
+                    ))}
+                    {state.isLoading && (
+                      <ModernChatMessage
+                        role="agent"
+                        content=""
+                        isLoading
+                        agentType={state.currentAgent}
+                      />
+                    )}
+                  </>
+                )}
+              </ScrollArea>
+
+              {/* Input Area */}
+              <div className="p-4 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex gap-3">
+                  <div className="flex-1 relative">
+                    <textarea
+                      ref={inputRef}
+                      value={inputValue}
+                      onChange={(e) => setInputValue(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      placeholder="Type your message..."
+                      rows={1}
+                      className="w-full resize-none rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                      disabled={state.isLoading}
+                    />
+                  </div>
+                  <Button
+                    onClick={sendMessage}
+                    disabled={!inputValue.trim() || state.isLoading}
+                    className="bg-indigo-600 hover:bg-indigo-700 h-12 w-12 rounded-xl shrink-0"
+                  >
+                    {state.isLoading ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : (
+                      <Send className="h-5 w-5" />
+                    )}
+                  </Button>
+                </div>
+              </div>
             </div>
 
-            {/* Edit Panel */}
-            {showEditPanel && (
-              <Card className="w-72 shrink-0">
-                <CardHeader className="pb-3">
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-sm">Edit Customer</CardTitle>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-6 w-6"
-                      onClick={() => setShowEditPanel(false)}
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-name" className="text-xs">Name</Label>
-                    <Input
-                      id="edit-name"
-                      placeholder="Customer name"
-                      value={editingCustomer.name}
-                      onChange={(e) =>
-                        setEditingCustomer((prev) => ({
-                          ...prev,
-                          name: e.target.value,
-                        }))
-                      }
-                      className="h-8 text-sm"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-email" className="text-xs">Email</Label>
-                    <Input
-                      id="edit-email"
-                      type="email"
-                      placeholder="customer@example.com"
-                      value={editingCustomer.email}
-                      onChange={(e) =>
-                        setEditingCustomer((prev) => ({
-                          ...prev,
-                          email: e.target.value,
-                        }))
-                      }
-                      className="h-8 text-sm"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-phone" className="text-xs">Phone</Label>
-                    <Input
-                      id="edit-phone"
-                      placeholder="+1 234 567 8900"
-                      value={editingCustomer.phone}
-                      onChange={(e) =>
-                        setEditingCustomer((prev) => ({
-                          ...prev,
-                          phone: e.target.value,
-                        }))
-                      }
-                      className="h-8 text-sm"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-loyalty" className="text-xs">Loyalty Tier</Label>
-                    <select
-                      id="edit-loyalty"
-                      className="flex h-8 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                      value={editingCustomer.loyaltyTier}
-                      onChange={(e) =>
-                        setEditingCustomer((prev) => ({
-                          ...prev,
-                          loyaltyTier: e.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">None</option>
-                      <option value="bronze">Bronze</option>
-                      <option value="silver">Silver</option>
-                      <option value="gold">Gold</option>
-                      <option value="platinum">Platinum</option>
-                      <option value="diamond">Diamond</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-pnr" className="text-xs">Booking PNR</Label>
-                    <Input
-                      id="edit-pnr"
-                      placeholder="ABC123"
-                      value={editingCustomer.bookingPnr}
-                      onChange={(e) =>
-                        setEditingCustomer((prev) => ({
-                          ...prev,
-                          bookingPnr: e.target.value.toUpperCase(),
-                        }))
-                      }
-                      className="h-8 text-sm"
-                    />
-                  </div>
-
-                  <div className="flex gap-2 pt-2">
-                    <Button
-                      className="flex-1"
-                      size="sm"
-                      onClick={saveCustomerUpdates}
-                      disabled={isSaving}
-                    >
-                      <Save className="h-3 w-3 mr-1" />
-                      {isSaving ? "Saving..." : "Save"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setShowEditPanel(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-
-                  {/* Outbound Call Button */}
-                  <div className="pt-4 border-t">
-                    <Button
-                      className="w-full"
-                      size="sm"
-                      variant={activeCallId ? "destructive" : "secondary"}
-                      onClick={initiateOutboundCall}
-                      disabled={isCallingCustomer || !editingCustomer.phone}
-                    >
-                      {isCallingCustomer ? (
-                        <>
-                          <PhoneOutgoing className="h-3 w-3 mr-1 animate-pulse" />
-                          Calling...
-                        </>
-                      ) : activeCallId ? (
-                        <>
-                          <Phone className="h-3 w-3 mr-1" />
-                          Call Active
-                        </>
-                      ) : (
-                        <>
-                          <Phone className="h-3 w-3 mr-1" />
-                          Call Customer
-                        </>
-                      )}
-                    </Button>
-                    {!editingCustomer.phone && (
-                      <p className="text-xs text-muted-foreground mt-1 text-center">
-                        Add phone number to enable calling
-                      </p>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Edit button when panel is hidden */}
-            {!showEditPanel && (
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-10 w-10 shrink-0"
-                onClick={() => openEditPanel()}
-              >
-                <Pencil className="h-4 w-4" />
-              </Button>
+            {/* Customer Panel */}
+            {showCustomerPanel && (
+              <CustomerPanel
+                customer={currentCustomerDetails}
+                bookingPnr={currentBookingPnr}
+                callSummaries={callSummaries}
+                onSave={saveCustomerUpdates}
+                onCall={initiateOutboundCall}
+                isCallActive={isVoiceCallActive}
+                isCallingCustomer={isCallingCustomer}
+              />
             )}
           </div>
         ) : (
-          // Empty State - Select a conversation
-          <Card className="flex-1 flex items-center justify-center">
-            <div className="text-center text-muted-foreground">
-              <MessageSquare className="h-16 w-16 mx-auto mb-4 opacity-50" />
-              <p className="text-lg font-medium">Select a Conversation</p>
-              <p className="text-sm mt-1">
-                Choose a conversation from the list or start a new one
+          // Empty State
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <div className="w-20 h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto mb-4">
+                <MessageSquare className="h-10 w-10 text-slate-400" />
+              </div>
+              <h3 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                Select a Conversation
+              </h3>
+              <p className="text-slate-500 mt-2 max-w-sm">
+                Choose a conversation from the list or start a new one to begin chatting
               </p>
               <Button
-                className="mt-4"
-                variant="outline"
-                onClick={resetToNewConversation}
+                onClick={showNewConversationForm}
+                className="mt-6 bg-indigo-600 hover:bg-indigo-700"
               >
-                <Plus className="mr-2 h-4 w-4" />
+                <Plus className="h-4 w-4 mr-2" />
                 New Conversation
               </Button>
             </div>
-          </Card>
+          </div>
         )}
       </div>
     </div>
