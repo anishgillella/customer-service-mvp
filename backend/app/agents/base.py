@@ -19,7 +19,14 @@ from app.integrations.openrouter import (
     ToolCall,
     get_openrouter_client,
 )
-from app.agents.tools.base import ToolContext, ToolRegistry, ToolResult, get_tool_registry
+from app.agents.tools.base import (
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+    get_tool_registry,
+    CustomerContext,
+    TenantContext,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -358,6 +365,21 @@ class BaseAgent(ABC):
         context: AgentContext,
     ) -> ToolResult:
         """Execute a tool call."""
+        # Build customer context for tools
+        customer_ctx = None
+        if context.customer:
+            customer_ctx = CustomerContext(
+                name=context.customer.name,
+                email=context.customer.email,
+                phone=context.customer.phone,
+            )
+
+        # Build tenant context for tools
+        tenant_ctx = TenantContext(
+            name=context.tenant.name,
+            support_email=context.tenant.support_email,
+        )
+
         # Build tool context
         tool_context = ToolContext(
             tenant_id=context.tenant.id,
@@ -365,6 +387,8 @@ class BaseAgent(ABC):
             customer_id=context.customer.id if context.customer else None,
             booking_pnr=context.booking_pnr,
             channel=context.channel,
+            customer=customer_ctx,
+            tenant=tenant_ctx,
             extra={
                 "current_agent": self.agent_type.value,
             },

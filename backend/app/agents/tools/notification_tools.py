@@ -1,15 +1,14 @@
 """
 Notification tools for AI agents.
 
-Provides ability to send notifications via email, SMS, etc.
+Provides ability to send notifications via email.
 """
 
 import logging
-import random
 from datetime import datetime, timezone
 from typing import Any, ClassVar
 
-from app.agents.tools.base import BaseTool, ToolContext, ToolResult
+from app.agents.tools.base import BaseTool, ToolContext, ToolResult, ToolErrorCode
 
 logger = logging.getLogger(__name__)
 
@@ -53,12 +52,12 @@ TEMPLATES = {
 
 class SendNotificationTool(BaseTool):
     """
-    Sends a notification to a customer.
+    Sends a notification to a customer via email.
     """
 
     name: ClassVar[str] = "send_notification"
     description: ClassVar[str] = (
-        "Send a notification to the customer via email or SMS. "
+        "Send a notification to the customer via email. "
         "Use this to: "
         "1) Send booking confirmations, "
         "2) Alert about flight changes, "
@@ -72,12 +71,6 @@ class SendNotificationTool(BaseTool):
         return {
             "type": "object",
             "properties": {
-                "channel": {
-                    "type": "string",
-                    "enum": ["email", "sms", "both"],
-                    "description": "Notification channel",
-                    "default": "email",
-                },
                 "template": {
                     "type": "string",
                     "enum": list(TEMPLATES.keys()),
@@ -88,9 +81,9 @@ class SendNotificationTool(BaseTool):
                     "description": "Recipient details",
                     "properties": {
                         "email": {"type": "string"},
-                        "phone": {"type": "string"},
                         "name": {"type": "string"},
                     },
+                    "required": ["email"],
                 },
                 "variables": {
                     "type": "object",
@@ -106,17 +99,23 @@ class SendNotificationTool(BaseTool):
         context: ToolContext,
         template: str,
         recipient: dict[str, str],
-        channel: str = "email",
         variables: dict[str, str] | None = None,
     ) -> ToolResult:
-        """Send a notification."""
-        logger.info(f"Sending {template} notification via {channel}")
+        """Send a notification via email."""
+        logger.info(f"Sending {template} notification via email")
 
         if template not in TEMPLATES:
             return ToolResult.fail(
-                "INVALID_TEMPLATE",
+                ToolErrorCode.INVALID_PARAMETERS,
                 f"Unknown template: {template}",
                 suggestions=[f"Available templates: {list(TEMPLATES.keys())}"],
+            )
+
+        if not recipient.get("email"):
+            return ToolResult.fail(
+                ToolErrorCode.INVALID_PARAMETERS,
+                "Email address is required",
+                suggestions=["Provide recipient.email"],
             )
 
         variables = variables or {}
@@ -128,43 +127,51 @@ class SendNotificationTool(BaseTool):
             body = template_data["body"].format(**variables)
         except KeyError as e:
             return ToolResult.fail(
-                "MISSING_VARIABLE",
+                ToolErrorCode.INVALID_PARAMETERS,
                 f"Missing template variable: {e}",
-                details={"required_variables": list(template_data["subject"].split("{"))},
+                details={"template": template},
             )
 
-        # Simulate sending
-        notifications_sent = []
+        # Send via Resend
+        try:
+            from app.integrations.resend_client import get_resend_client
 
-        if channel in ("email", "both") and recipient.get("email"):
-            notifications_sent.append({
-                "channel": "email",
+            resend = get_resend_client()
+
+            # Build HTML content
+            html_body = f"""
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+                <div style="background-color: #0066cc; color: white; padding: 20px; text-align: center;">
+                    <h1>SkyWay Airlines</h1>
+                </div>
+                <div style="padding: 20px;">
+                    <p>{body}</p>
+                </div>
+                <div style="background-color: #f5f5f5; padding: 15px; font-size: 12px; text-align: center;">
+                    <p>This is an automated message from SkyWay Airlines.</p>
+                </div>
+            </div>
+            """
+
+            result = await resend.send_email(
+                to=recipient["email"],
+                subject=subject,
+                html=html_body,
+                text=body,
+            )
+
+            return ToolResult.ok({
+                "success": True,
+                "email_id": result.get("id"),
                 "recipient": recipient["email"],
-                "status": "sent",
-                "message_id": f"msg_{random.randint(100000, 999999)}",
+                "subject": subject,
+                "template_used": template,
+                "sent_at": datetime.now(timezone.utc).isoformat(),
             })
 
-        if channel in ("sms", "both") and recipient.get("phone"):
-            notifications_sent.append({
-                "channel": "sms",
-                "recipient": recipient["phone"],
-                "status": "sent",
-                "message_id": f"sms_{random.randint(100000, 999999)}",
-            })
-
-        if not notifications_sent:
+        except Exception as e:
+            logger.error(f"Failed to send email notification: {e}")
             return ToolResult.fail(
-                "NO_RECIPIENT",
-                "No valid recipient for the selected channel",
-                suggestions=[
-                    f"Channel '{channel}' requires {'email' if channel == 'email' else 'phone'} in recipient",
-                ],
+                ToolErrorCode.EXTERNAL_SERVICE_ERROR,
+                f"Failed to send email: {str(e)}",
             )
-
-        return ToolResult.ok({
-            "success": True,
-            "notifications_sent": notifications_sent,
-            "template_used": template,
-            "subject": subject,
-            "sent_at": datetime.now(timezone.utc).isoformat(),
-        })

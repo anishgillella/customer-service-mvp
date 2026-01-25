@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The platform supports four communication channels, each optimized for different customer interaction scenarios. All channels share the same AI agents, tools, and context management - only the delivery mechanism differs.
+The platform supports three communication channels, each optimized for different customer interaction scenarios. All channels share the same AI agents, tools, and context management - only the delivery mechanism differs.
 
 ---
 
@@ -12,65 +12,64 @@ The platform supports four communication channels, each optimized for different 
 |---------|------------|------|---------|
 | **Voice** | VAPI | Free tier ($10 credits) | Inbound/outbound calls |
 | **Chat** | Custom Widget + WebSocket | $0 | Real-time web chat |
-| **Email** | Gmail API | $0 | Async support, confirmations |
-| **SMS** | Twilio | Free trial ($15 credits) | Alerts, notifications |
+| **Email** | Resend API | Free tier | Async support, confirmations |
 
-**Note:** This is a development stack. For production, consider Resend (email) and paid Twilio/VAPI tiers.
+**Note:** This is a development stack. For production, consider paid VAPI and Resend tiers.
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              CUSTOMERS                                       │
-│                                                                              │
-│   📞 Phone Call      💬 Web Chat       📧 Email         📱 SMS              │
-│                                                                              │
-└───────┬─────────────────┬─────────────────┬─────────────────┬───────────────┘
-        │                 │                 │                 │
-        ▼                 ▼                 ▼                 ▼
-┌───────────────┐ ┌───────────────┐ ┌───────────────┐ ┌───────────────┐
-│     VAPI      │ │   WebSocket   │ │  Gmail API    │ │    Twilio     │
-│               │ │   Server      │ │  (IMAP/SMTP)  │ │   Webhooks    │
-│ • Deepgram    │ │               │ │               │ │               │
-│ • ElevenLabs  │ │ • Real-time   │ │ • Polling     │ │ • Inbound     │
-│ • Squads      │ │ • Typing      │ │ • Send        │ │ • Outbound    │
-└───────┬───────┘ └───────┬───────┘ └───────┬───────┘ └───────┬───────┘
-        │                 │                 │                 │
-        └─────────────────┴────────┬────────┴─────────────────┘
-                                   │
-                                   ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         UNIFIED MESSAGE ROUTER                               │
-│                                                                              │
-│   • Normalize all messages to common format                                 │
-│   • Identify tenant and customer                                            │
-│   • Maintain cross-channel conversation state                               │
-│   • Route to AI orchestration layer                                         │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                   │
-                                   ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         AI ORCHESTRATION                                     │
-│                                                                              │
-│   Same agents, tools, and logic for ALL channels                            │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
++-----------------------------------------------------------------------------+
+|                              CUSTOMERS                                       |
+|                                                                              |
+|   Phone Call           Web Chat            Email                            |
+|                                                                              |
++-------+-----------------+-----------------+----------------------------------+
+        |                 |                 |
+        v                 v                 v
++---------------+ +---------------+ +---------------+
+|     VAPI      | |   WebSocket   | |  Resend API   |
+|               | |   Server      | |               |
+| - Deepgram    | |               | | - Inbound     |
+| - ElevenLabs  | | - Real-time   | | - Outbound    |
+| - Squads      | | - Typing      | | - HTML emails |
++-------+-------+ +-------+-------+ +-------+-------+
+        |                 |                 |
+        +-----------------+--------+--------+
+                                   |
+                                   v
++-----------------------------------------------------------------------------+
+|                         UNIFIED MESSAGE ROUTER                               |
+|                                                                              |
+|   - Normalize all messages to common format                                 |
+|   - Identify tenant and customer                                            |
+|   - Maintain cross-channel conversation state                               |
+|   - Route to AI orchestration layer                                         |
+|                                                                              |
++-----------------------------------------------------------------------------+
+                                   |
+                                   v
++-----------------------------------------------------------------------------+
+|                         AI ORCHESTRATION                                     |
+|                                                                              |
+|   Same agents, tools, and logic for ALL channels                            |
+|                                                                              |
++-----------------------------------------------------------------------------+
 ```
 
 ---
 
 ## Channel Characteristics
 
-| Aspect | Voice | Chat | Email | SMS |
-|--------|-------|------|-------|-----|
-| **Latency** | Real-time | Real-time | Async (minutes) | Near real-time |
-| **Session** | Single call | Persistent | Thread-based | Stateless |
-| **Rich Content** | Audio only | Text, images, buttons | Full HTML, attachments | Text only (160 char) |
-| **Agent Handoff** | VAPI Squads | Internal routing | N/A | N/A |
-| **Best For** | Complex issues, urgent | General support | Detailed issues, docs | Alerts, confirmations |
+| Aspect | Voice | Chat | Email |
+|--------|-------|------|-------|
+| **Latency** | Real-time | Real-time | Async (minutes) |
+| **Session** | Single call | Persistent | Thread-based |
+| **Rich Content** | Audio only | Text, images, buttons | Full HTML, attachments |
+| **Agent Handoff** | VAPI Squads | Internal routing | N/A |
+| **Best For** | Complex issues, urgent | General support | Detailed issues, docs |
 
 ---
 
@@ -90,7 +89,7 @@ class UnifiedMessage:
     tenant_id: str                   # Which tenant
 
     # Source
-    channel: str                     # 'voice', 'chat', 'email', 'sms'
+    channel: str                     # 'voice', 'chat', 'email'
     direction: str                   # 'inbound', 'outbound'
 
     # Customer
@@ -130,17 +129,16 @@ class Attachment:
 | **Voice** | Urgent issues, complex problems, older demographics |
 | **Chat** | Quick questions, browsing website, tech-savvy users |
 | **Email** | Detailed complaints, documentation needed, non-urgent |
-| **SMS** | Replies to our alerts, quick confirmations |
 
 ### When We Reach Out (Proactive)
 
 | Scenario | Primary Channel | Fallback |
 |----------|-----------------|----------|
-| Flight delay (< 2 hours) | SMS | Email |
-| Flight cancellation | Voice call | SMS + Email |
-| Gate change | SMS | - |
-| Check-in reminder | Email | SMS |
-| Boarding reminder | SMS | - |
+| Flight delay (< 2 hours) | Email | - |
+| Flight cancellation | Voice call | Email |
+| Gate change | Email | - |
+| Check-in reminder | Email | - |
+| Boarding reminder | Email | - |
 | Booking confirmation | Email | - |
 | Compensation offer | Email | Voice call |
 
@@ -153,8 +151,8 @@ Customers can switch channels mid-conversation:
 ```
 1. Customer calls about delay         [Voice - VAPI]
 2. Agent offers to send details
-3. Email sent with options            [Email - Gmail]
-4. Customer replies to email          [Email - Gmail]
+3. Email sent with options            [Email - Resend]
+4. Customer replies to email          [Email - Resend]
 5. Conversation continues seamlessly
 ```
 
@@ -218,13 +216,12 @@ class TenantChannelConfig:
     voice: VoiceConfig = None
     chat: ChatConfig = None
     email: EmailConfig = None
-    sms: SMSConfig = None
 
 
 @dataclass
 class VoiceConfig:
     enabled: bool = False
-    phone_number: str = None          # Twilio/VAPI number
+    phone_number: str = None          # VAPI number
     vapi_assistant_id: str = None     # VAPI assistant
     welcome_message: str = "Thank you for calling {company}. How can I help?"
     voice_id: str = "rachel"          # ElevenLabs voice
@@ -244,16 +241,9 @@ class ChatConfig:
 class EmailConfig:
     enabled: bool = False
     inbound_address: str = None       # support@tenant.com
-    gmail_credentials: Dict = None    # OAuth tokens (dev)
+    resend_api_key: str = None        # Resend API key
     signature: str = None             # Email signature
     auto_reply: bool = True           # Send acknowledgment
-
-
-@dataclass
-class SMSConfig:
-    enabled: bool = False
-    phone_number: str = None          # Twilio number
-    sender_name: str = None           # Alphanumeric sender ID
 ```
 
 ---
@@ -273,7 +263,7 @@ Would you like me to look at alternative flights?
 
 **Chat (with buttons):**
 ```
-✈️ **Flight Status Update**
+Flight Status Update
 
 Your flight **AA123** is delayed:
 - Original: 2:30 PM
@@ -301,12 +291,6 @@ is currently delayed:</p>
 <p><a href="...">View alternative flights</a></p>
 ```
 
-**SMS (160 chars):**
-```
-SkyWay: Flight AA123 delayed 2hrs. New dep: 4:30PM (was 2:30PM).
-Weather delay. Reply HELP for options or call 1-800-XXX-XXXX
-```
-
 ---
 
 ## Error Handling by Channel
@@ -316,18 +300,17 @@ Weather delay. Reply HELP for options or call 1-800-XXX-XXXX
 | **Voice** | VAPI unavailable | "We're experiencing issues. Please try again or use our chat." |
 | **Chat** | WebSocket disconnected | Auto-reconnect, show "Reconnecting..." |
 | **Email** | Send failure | Retry 3x, then queue for manual review |
-| **SMS** | Delivery failed | Retry once, log for follow-up |
 
 ---
 
 ## Metrics by Channel
 
-| Metric | Voice | Chat | Email | SMS |
-|--------|-------|------|-------|-----|
-| First response time | < 3s | < 5s | < 1hr | < 1min |
-| Resolution rate target | 40% | 50% | 60% | N/A |
-| Customer satisfaction | Survey after call | In-chat rating | Email survey | N/A |
-| Cost per interaction | ~$0.50-1.00 | ~$0.05 | ~$0.01 | ~$0.02 |
+| Metric | Voice | Chat | Email |
+|--------|-------|------|-------|
+| First response time | < 3s | < 5s | < 1hr |
+| Resolution rate target | 40% | 50% | 60% |
+| Customer satisfaction | Survey after call | In-chat rating | Email survey |
+| Cost per interaction | ~$0.50-1.00 | ~$0.05 | ~$0.01 |
 
 ---
 
@@ -338,12 +321,8 @@ Weather delay. Reply HELP for options or call 1-800-XXX-XXXX
 ```bash
 # Environment variables needed
 VAPI_API_KEY=           # From VAPI dashboard
-GMAIL_CLIENT_ID=        # From Google Cloud Console
-GMAIL_CLIENT_SECRET=    # From Google Cloud Console
-GMAIL_REFRESH_TOKEN=    # After OAuth flow
-TWILIO_ACCOUNT_SID=     # From Twilio console
-TWILIO_AUTH_TOKEN=      # From Twilio console
-TWILIO_PHONE_NUMBER=    # Your Twilio number
+RESEND_API_KEY=         # From Resend dashboard
+RESEND_FROM_EMAIL=      # Your verified sender email
 ```
 
 ### Testing Each Channel
@@ -351,8 +330,7 @@ TWILIO_PHONE_NUMBER=    # Your Twilio number
 ```bash
 # Voice: Use VAPI dashboard to test calls
 # Chat: Open http://localhost:3000/chat
-# Email: Send email to your Gmail, check polling
-# SMS: Send SMS to your Twilio number
+# Email: Use the email testing endpoints
 ```
 
 ---
@@ -363,5 +341,4 @@ TWILIO_PHONE_NUMBER=    # Your Twilio number
 |----------|-------------|
 | [voice-vapi.md](./voice-vapi.md) | VAPI integration, Squads, webhooks |
 | [chat-widget.md](./chat-widget.md) | WebSocket implementation, widget embedding |
-| [email-channel.md](./email-channel.md) | Gmail API setup, inbound/outbound |
-| [sms-channel.md](./sms-channel.md) | Twilio integration, templates |
+| [email-channel.md](./email-channel.md) | Resend API setup, inbound/outbound |

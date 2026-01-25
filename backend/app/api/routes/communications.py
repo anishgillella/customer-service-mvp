@@ -205,6 +205,46 @@ async def get_customer_communication_history(
         )
 
 
+@router.get("/grouped-by-customer")
+async def list_communications_grouped_by_customer(
+    db: DBSession,
+    tenant_id: str = Query(..., description="Tenant ID"),
+    channel: Literal["all", "voice", "chat", "email", "sms"] = Query(
+        "all", description="Filter by channel"
+    ),
+    status: str | None = Query(None, description="Filter by status"),
+    search: str | None = Query(None, description="Search in transcript/summary"),
+    limit: int = Query(50, ge=1, le=100, description="Max customer results"),
+    offset: int = Query(0, ge=0, description="Skip first N customers"),
+) -> dict[str, Any]:
+    """
+    List communications grouped by customer.
+
+    Returns customers with their communication history, ordered by most recent interaction.
+    Each customer includes all their communications across all channels.
+    """
+    service = get_communication_service()
+
+    try:
+        result = await service.list_communications_grouped(
+            db=db,
+            tenant_id=tenant_id,
+            channel=channel,
+            status=status,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+        return result
+
+    except Exception as e:
+        logger.exception(f"Failed to list grouped communications: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+        )
+
+
 @router.get("/stats/summary")
 async def get_communication_stats(
     db: DBSession,

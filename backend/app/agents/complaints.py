@@ -33,6 +33,8 @@ class ComplaintsAgent(BaseAgent):
         "modify_booking",
         "search_knowledge_base",
         "send_notification",
+        "send_email",
+        "get_customer_email",
         "escalate_to_human",
         "transfer_to_main_support",
     ]

@@ -685,7 +685,13 @@ def get_vapi_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="transfer_to_complaints",
-            description="Transfer the call to the complaints specialist",
+            description=(
+                "Transfer the call to the complaints specialist. "
+                "IMPORTANT: Before using this tool, you MUST first ask the customer if they would "
+                "like to be transferred. Say something like: 'I'd like to connect you with our "
+                "customer care specialist who can better assist with your concern. Is that okay?' "
+                "Only call this tool AFTER the customer agrees to the transfer."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
@@ -699,7 +705,13 @@ def get_vapi_tools() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="transfer_to_vip",
-            description="Transfer the call to VIP concierge",
+            description=(
+                "Transfer the call to VIP concierge for premium customers. "
+                "IMPORTANT: Before using this tool, you MUST first inform the customer and ask "
+                "if they'd like to be transferred. Say something like: 'As a valued member, I'd "
+                "like to connect you with your dedicated VIP concierge for personalized service. "
+                "Would you like me to transfer you?' Only call this tool AFTER the customer agrees."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
@@ -709,6 +721,96 @@ def get_vapi_tools() -> list[ToolDefinition]:
                     },
                 },
                 "required": ["reason"],
+            },
+        ),
+        ToolDefinition(
+            name="send_email",
+            description=(
+                "Send an email to the customer. Use this when the customer asks you to "
+                "send them information via email, such as flight details, booking "
+                "confirmation, or any other information discussed during the call."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "subject": {
+                        "type": "string",
+                        "description": "Email subject line",
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "Email body content (can include details discussed)",
+                    },
+                    "email_type": {
+                        "type": "string",
+                        "enum": ["flight_status", "booking_confirmation", "itinerary", "general"],
+                        "description": "Type of email to send",
+                    },
+                },
+                "required": ["subject", "body"],
+            },
+        ),
+        ToolDefinition(
+            name="get_customer_email",
+            description=(
+                "Get the customer's email address. Use this before sending an email "
+                "if you don't already have their email address."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        ),
+        ToolDefinition(
+            name="get_seat_map",
+            description=(
+                "Get available seats on a flight for seat selection. Shows seat map "
+                "with available and occupied seats. Use this when a customer wants "
+                "to choose or change their seat."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "pnr": {
+                        "type": "string",
+                        "description": "6-character booking reference (PNR)",
+                    },
+                    "segment_id": {
+                        "type": "string",
+                        "description": "Flight segment ID (usually 'seg_1' for the first flight)",
+                    },
+                },
+                "required": ["pnr"],
+            },
+        ),
+        ToolDefinition(
+            name="select_seat",
+            description=(
+                "Select or change a seat for a passenger on a booking. Use this after "
+                "showing available seats from get_seat_map. Requires the PNR and desired seat."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "pnr": {
+                        "type": "string",
+                        "description": "6-character booking reference (PNR)",
+                    },
+                    "seat": {
+                        "type": "string",
+                        "description": "Desired seat (e.g., '12A', '23F')",
+                    },
+                    "passenger_id": {
+                        "type": "string",
+                        "description": "Passenger ID (usually 'pax_1')",
+                    },
+                    "segment_id": {
+                        "type": "string",
+                        "description": "Flight segment ID",
+                    },
+                },
+                "required": ["pnr", "seat"],
             },
         ),
     ]

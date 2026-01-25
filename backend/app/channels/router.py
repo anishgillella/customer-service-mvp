@@ -293,13 +293,6 @@ def setup_router() -> MessageRouter:
     except ImportError:
         logger.warning("Voice handler not available")
 
-    # Register SMS handler
-    try:
-        from app.channels.sms import get_sms_handler
-        router.register_handler(get_sms_handler())
-    except ImportError:
-        logger.warning("SMS handler not available")
-
     # Register chat handler
     try:
         from app.channels.chat import get_chat_handler

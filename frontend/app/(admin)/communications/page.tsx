@@ -5,6 +5,7 @@ import {
   communicationsApi,
   Communication,
   CommunicationDetail,
+  CustomerCommunicationGroup,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ import {
   FileText,
   Headphones,
   X,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -53,11 +55,34 @@ const statusColors: Record<string, string> = {
   abandoned: "bg-gray-500",
 };
 
+// Generate consistent colors based on name
+function getAvatarColor(name: string): string {
+  const colors = [
+    "bg-gradient-to-br from-violet-500 to-purple-600",
+    "bg-gradient-to-br from-blue-500 to-cyan-600",
+    "bg-gradient-to-br from-emerald-500 to-teal-600",
+    "bg-gradient-to-br from-orange-500 to-amber-600",
+    "bg-gradient-to-br from-pink-500 to-rose-600",
+    "bg-gradient-to-br from-indigo-500 to-blue-600",
+  ];
+  const index = name.split("").reduce((acc, char) => acc + char.charCodeAt(0), 0);
+  return colors[index % colors.length];
+}
+
+function getInitials(name: string): string {
+  if (!name) return "?";
+  const parts = name.trim().split(" ");
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
+
 export default function CommunicationsPage() {
   const { user } = useAuth();
 
-  // List state
-  const [communications, setCommunications] = React.useState<Communication[]>([]);
+  // Customer groups state
+  const [customerGroups, setCustomerGroups] = React.useState<CustomerCommunicationGroup[]>([]);
   const [total, setTotal] = React.useState(0);
   const [isLoading, setIsLoading] = React.useState(false);
 
@@ -66,26 +91,27 @@ export default function CommunicationsPage() {
   const [statusFilter, setStatusFilter] = React.useState<string>("all");
   const [searchQuery, setSearchQuery] = React.useState("");
 
-  // Selected communication
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  // Selected customer and communication
+  const [expandedCustomerId, setExpandedCustomerId] = React.useState<string | null>(null);
+  const [selectedComm, setSelectedComm] = React.useState<Communication | null>(null);
   const [selectedDetail, setSelectedDetail] = React.useState<CommunicationDetail | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = React.useState(false);
   const [showTranscript, setShowTranscript] = React.useState(false);
 
-  // Load communications list
+  // Load communications grouped by customer
   const loadCommunications = React.useCallback(async () => {
     if (!user?.tenantId) return;
 
     setIsLoading(true);
     try {
-      const result = await communicationsApi.list({
+      const result = await communicationsApi.listGroupedByCustomer({
         tenant_id: user.tenantId,
         channel: channelFilter as "all" | "voice" | "chat" | "email" | "sms",
         status: statusFilter !== "all" ? statusFilter : undefined,
         search: searchQuery || undefined,
         limit: 50,
       });
-      setCommunications(result.communications);
+      setCustomerGroups(result.customer_groups);
       setTotal(result.total);
     } catch (error) {
       console.error("Failed to load communications:", error);
@@ -100,13 +126,13 @@ export default function CommunicationsPage() {
   }, [loadCommunications]);
 
   // Load communication detail
-  const loadDetail = async (id: string) => {
-    setSelectedId(id);
+  const loadDetail = async (comm: Communication) => {
+    setSelectedComm(comm);
     setIsLoadingDetail(true);
     setShowTranscript(false);
 
     try {
-      const detail = await communicationsApi.get(id);
+      const detail = await communicationsApi.get(comm.id);
       setSelectedDetail(detail);
     } catch (error) {
       console.error("Failed to load communication detail:", error);
@@ -146,18 +172,28 @@ export default function CommunicationsPage() {
     loadCommunications();
   };
 
+  // Toggle customer expansion
+  const toggleCustomer = (customerId: string | null, index: number) => {
+    const key = customerId || `index-${index}`;
+    if (expandedCustomerId === key) {
+      setExpandedCustomerId(null);
+    } else {
+      setExpandedCustomerId(key);
+    }
+  };
+
   return (
     <div className="flex h-[calc(100vh-120px)] gap-6">
-      {/* Communications List */}
-      <Card className="w-96 flex flex-col shrink-0">
+      {/* Customer Groups List */}
+      <Card className="w-[420px] flex flex-col shrink-0">
         <CardHeader className="pb-3 space-y-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg flex items-center gap-2">
-              <MessageSquare className="h-5 w-5" />
+              <Users className="h-5 w-5" />
               Communications
               {total > 0 && (
                 <Badge variant="secondary" className="ml-2">
-                  {total}
+                  {total} customers
                 </Badge>
               )}
             </CardTitle>
@@ -245,9 +281,9 @@ export default function CommunicationsPage() {
         <CardContent className="flex-1 p-0 overflow-hidden">
           <ScrollArea className="h-full">
             <div className="px-4 pb-4 space-y-2">
-              {communications.length === 0 && !isLoading && (
+              {customerGroups.length === 0 && !isLoading && (
                 <div className="text-center py-8 text-muted-foreground">
-                  <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-50" />
+                  <Users className="h-8 w-8 mx-auto mb-2 opacity-50" />
                   <p className="text-sm">No communications found</p>
                   {(channelFilter !== "all" || statusFilter !== "all" || searchQuery) && (
                     <Button
@@ -265,79 +301,172 @@ export default function CommunicationsPage() {
                 </div>
               )}
 
-              {communications.map((comm) => (
-                <button
-                  key={comm.id}
-                  onClick={() => loadDetail(comm.id)}
-                  className={cn(
-                    "w-full text-left p-3 rounded-lg border transition-colors hover:bg-accent",
-                    selectedId === comm.id
-                      ? "bg-accent border-primary"
-                      : "border-transparent"
-                  )}
-                >
-                  <div className="flex items-start gap-3">
-                    {/* Channel Icon */}
-                    <div
+              {customerGroups.map((group, index) => {
+                const customerKey = group.customer_id || `index-${index}`;
+                const isExpanded = expandedCustomerId === customerKey;
+                const customerName = group.customer_name || "Unknown Customer";
+
+                return (
+                  <div key={customerKey} className="space-y-1">
+                    {/* Customer Card */}
+                    <button
+                      onClick={() => toggleCustomer(group.customer_id, index)}
                       className={cn(
-                        "p-2 rounded-full shrink-0",
-                        channelColors[comm.channel]
+                        "w-full text-left p-3 rounded-lg border transition-colors hover:bg-accent",
+                        isExpanded
+                          ? "bg-accent border-primary"
+                          : "border-transparent"
                       )}
                     >
-                      {channelIcons[comm.channel]}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      {/* Customer name */}
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-sm truncate">
-                          {comm.customer?.name ||
-                            comm.customer?.phone ||
-                            comm.customer?.email ||
-                            "Unknown Customer"}
-                        </span>
-                        <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                      </div>
-
-                      {/* Summary preview */}
-                      {comm.summary && (
-                        <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
-                          {comm.summary}
-                        </p>
-                      )}
-
-                      {/* Metadata row */}
-                      <div className="flex items-center gap-2 mt-2 flex-wrap">
-                        {/* Status dot */}
+                      <div className="flex items-start gap-3">
+                        {/* Avatar */}
                         <div
                           className={cn(
-                            "w-2 h-2 rounded-full",
-                            statusColors[comm.status]
+                            "w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-medium shrink-0",
+                            getAvatarColor(customerName)
                           )}
-                        />
-                        <span className="text-xs text-muted-foreground capitalize">
-                          {comm.status}
-                        </span>
+                        >
+                          {getInitials(customerName)}
+                        </div>
 
-                        {/* Duration for voice */}
-                        {comm.channel === "voice" && comm.duration_seconds && (
-                          <>
-                            <span className="text-xs text-muted-foreground">•</span>
-                            <span className="text-xs text-muted-foreground">
-                              {formatDuration(comm.duration_seconds)}
+                        <div className="flex-1 min-w-0">
+                          {/* Customer name */}
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-sm truncate">
+                              {customerName}
                             </span>
-                          </>
-                        )}
+                            {isExpanded ? (
+                              <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+                            )}
+                          </div>
 
-                        {/* Time */}
-                        <span className="text-xs text-muted-foreground ml-auto">
-                          {formatTimeAgo(comm.started_at)}
-                        </span>
+                          {/* Contact info */}
+                          {(group.customer_email || group.customer_phone) && (
+                            <p className="text-xs text-muted-foreground truncate mt-0.5">
+                              {group.customer_email || group.customer_phone}
+                            </p>
+                          )}
+
+                          {/* Channel counts and status */}
+                          <div className="flex items-center gap-2 mt-2 flex-wrap">
+                            {/* Channel badges */}
+                            {group.channel_counts.chat > 0 && (
+                              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                <MessageSquare className="h-3 w-3" />
+                                {group.channel_counts.chat}
+                              </span>
+                            )}
+                            {group.channel_counts.voice > 0 && (
+                              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                <Phone className="h-3 w-3" />
+                                {group.channel_counts.voice}
+                              </span>
+                            )}
+                            {group.channel_counts.email > 0 && (
+                              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                <Mail className="h-3 w-3" />
+                                {group.channel_counts.email}
+                              </span>
+                            )}
+
+                            <span className="text-xs text-muted-foreground">|</span>
+
+                            {/* Status dot */}
+                            <div
+                              className={cn(
+                                "w-2 h-2 rounded-full",
+                                group.has_active ? "bg-green-500" : "bg-gray-400"
+                              )}
+                            />
+                            <span className="text-xs text-muted-foreground">
+                              {group.total_communications} interaction{group.total_communications !== 1 ? "s" : ""}
+                            </span>
+
+                            {/* Time */}
+                            <span className="text-xs text-muted-foreground ml-auto">
+                              {formatTimeAgo(group.last_interaction)}
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    </button>
+
+                    {/* Expanded Communications Timeline */}
+                    {isExpanded && (
+                      <div className="ml-6 pl-4 border-l-2 border-muted space-y-2">
+                        {group.communications.map((comm) => (
+                          <button
+                            key={comm.id}
+                            onClick={() => loadDetail(comm)}
+                            className={cn(
+                              "w-full text-left p-2.5 rounded-lg transition-colors hover:bg-muted/50",
+                              selectedComm?.id === comm.id
+                                ? "bg-muted border border-primary"
+                                : "border border-transparent"
+                            )}
+                          >
+                            <div className="flex items-center gap-2">
+                              {/* Channel icon */}
+                              <div
+                                className={cn(
+                                  "p-1.5 rounded-full shrink-0",
+                                  channelColors[comm.channel]
+                                )}
+                              >
+                                {channelIcons[comm.channel]}
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                {/* Channel and summary */}
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-medium capitalize">
+                                    {comm.channel}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "w-1.5 h-1.5 rounded-full",
+                                      statusColors[comm.status]
+                                    )}
+                                  />
+                                  <span className="text-xs text-muted-foreground capitalize">
+                                    {comm.status}
+                                  </span>
+                                </div>
+
+                                {/* Summary */}
+                                {comm.summary && (
+                                  <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
+                                    {comm.summary}
+                                  </p>
+                                )}
+
+                                {/* Time and duration */}
+                                <div className="flex items-center gap-2 mt-1">
+                                  <span className="text-xs text-muted-foreground">
+                                    {formatTimeAgo(comm.started_at)}
+                                  </span>
+                                  {comm.channel === "voice" && comm.duration_seconds && (
+                                    <>
+                                      <span className="text-xs text-muted-foreground">•</span>
+                                      <span className="text-xs text-muted-foreground">
+                                        {formatDuration(comm.duration_seconds)}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           </ScrollArea>
         </CardContent>

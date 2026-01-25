@@ -35,6 +35,11 @@ from app.schemas.conversation import (
     MessageCreate,
     MessageResponse,
     ToolCallInfo,
+    CustomerThreadItem,
+    CustomerThreadListResponse,
+    CustomerThreadHistoryResponse,
+    CustomerConversationItem,
+    CustomerDetails,
 )
 from app.agents.orchestrator import get_orchestrator
 from app.agents.base import CustomerInfo, TenantInfo
@@ -783,3 +788,201 @@ async def update_conversation_customer(
         "conversation_id": conversation_id,
         "customer": customer_update,
     }
+
+
+# =============================================================================
+# Customer Thread Endpoints (Grouped by Customer)
+# =============================================================================
+
+
+@router.get("/threads", response_model=CustomerThreadListResponse)
+async def list_customer_threads(
+    tenant_id: str,
+    skip: int = 0,
+    limit: int = 50,
+    session: AsyncSession = Depends(get_db),
+) -> CustomerThreadListResponse:
+    """
+    List all customer threads (conversations grouped by customer).
+
+    Returns customers with their conversation history, ordered by most recent interaction.
+    """
+    def _get_enum_value(val):
+        if val is None:
+            return None
+        return val.value if hasattr(val, 'value') else str(val)
+
+    # Get all customers with conversations for this tenant
+    customer_query = (
+        select(Customer)
+        .where(Customer.tenant_id == uuid.UUID(tenant_id))
+        .order_by(desc(Customer.updated_at))
+        .offset(skip)
+        .limit(limit)
+    )
+
+    result = await session.execute(customer_query)
+    customers = result.scalars().all()
+
+    # Get total count
+    count_query = select(func.count()).select_from(
+        select(Customer.id).where(Customer.tenant_id == uuid.UUID(tenant_id)).subquery()
+    )
+    total_result = await session.execute(count_query)
+    total = total_result.scalar() or 0
+
+    threads = []
+    for customer in customers:
+        # Get conversations for this customer
+        conv_query = (
+            select(Conversation)
+            .where(
+                Conversation.tenant_id == uuid.UUID(tenant_id),
+                Conversation.customer_id == customer.id,
+            )
+            .options(selectinload(Conversation.messages))
+            .order_by(desc(Conversation.started_at))
+        )
+        conv_result = await session.execute(conv_query)
+        conversations = conv_result.scalars().all()
+
+        if not conversations:
+            continue  # Skip customers with no conversations
+
+        # Build conversation items
+        conv_items = []
+        total_messages = 0
+        last_interaction = None
+
+        for conv in conversations:
+            msg_count = len(conv.messages)
+            total_messages += msg_count
+
+            # Track last interaction
+            if conv.started_at:
+                if last_interaction is None or conv.started_at > last_interaction:
+                    last_interaction = conv.started_at
+
+            conv_items.append(CustomerConversationItem(
+                id=str(conv.id),
+                channel=_get_enum_value(conv.channel) or "chat",
+                status=_get_enum_value(conv.status) or "active",
+                started_at=conv.started_at,
+                ended_at=conv.ended_at,
+                message_count=msg_count,
+                summary=conv.resolution_summary,
+                current_agent=_get_enum_value(conv.current_agent),
+            ))
+
+        customer_name = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
+
+        threads.append(CustomerThreadItem(
+            customer_id=str(customer.id),
+            customer_name=customer_name or None,
+            customer_email=customer.email,
+            customer_phone=customer.phone,
+            loyalty_tier=customer.loyalty_tier,
+            is_vip=customer.loyalty_tier in ["platinum", "diamond"] if customer.loyalty_tier else False,
+            conversation_count=len(conv_items),
+            total_message_count=total_messages,
+            last_interaction=last_interaction,
+            conversations=conv_items,
+        ))
+
+    # Sort by last interaction (most recent first)
+    threads.sort(key=lambda t: t.last_interaction or datetime.min, reverse=True)
+
+    return CustomerThreadListResponse(threads=threads, total=total)
+
+
+@router.get("/threads/{customer_id}", response_model=CustomerThreadHistoryResponse)
+async def get_customer_thread_history(
+    customer_id: str,
+    session: AsyncSession = Depends(get_db),
+) -> CustomerThreadHistoryResponse:
+    """
+    Get full conversation history for a customer.
+
+    Returns all messages from all conversations for this customer,
+    sorted chronologically.
+    """
+    def _get_enum_value(val):
+        if val is None:
+            return None
+        return val.value if hasattr(val, 'value') else str(val)
+
+    # Get customer
+    customer_result = await session.execute(
+        select(Customer).where(Customer.id == uuid.UUID(customer_id))
+    )
+    customer = customer_result.scalar_one_or_none()
+
+    if not customer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Customer {customer_id} not found",
+        )
+
+    # Get all conversations for this customer
+    conv_query = (
+        select(Conversation)
+        .where(Conversation.customer_id == uuid.UUID(customer_id))
+        .options(selectinload(Conversation.messages))
+        .order_by(desc(Conversation.started_at))
+    )
+    conv_result = await session.execute(conv_query)
+    conversations = conv_result.scalars().all()
+
+    # Build customer details
+    customer_name = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
+    customer_details = CustomerDetails(
+        id=str(customer.id),
+        name=customer_name or None,
+        email=customer.email,
+        phone=customer.phone,
+        loyalty_tier=customer.loyalty_tier,
+        loyalty_number=customer.loyalty_id,
+        is_vip=customer.loyalty_tier in ["platinum", "diamond"] if customer.loyalty_tier else False,
+    )
+
+    # Build conversation list and collect all messages
+    conv_list = []
+    all_messages = []
+
+    for conv in conversations:
+        conv_list.append(ConversationListItem(
+            id=str(conv.id),
+            status=_get_enum_value(conv.status) or "active",
+            channel=_get_enum_value(conv.channel) or "chat",
+            current_agent=_get_enum_value(conv.current_agent),
+            started_at=conv.started_at,
+            ended_at=conv.ended_at,
+            message_count=len(conv.messages),
+            last_message_preview=None,
+            customer_name=customer_name,
+        ))
+
+        # Add messages with conversation context
+        for msg in conv.messages:
+            all_messages.append((msg.created_at, MessageHistoryItem(
+                id=str(msg.id),
+                role=_get_enum_value(msg.role) or "agent",
+                content=msg.content,
+                agent_type=_get_enum_value(msg.agent_type),
+                created_at=msg.created_at,
+                tools_called=msg.tools_called,
+                frustration_score=msg.frustration_score,
+            )))
+
+    # Sort all messages chronologically
+    all_messages.sort(key=lambda x: x[0])
+    messages = [msg for _, msg in all_messages]
+
+    return CustomerThreadHistoryResponse(
+        customer_id=customer_id,
+        customer=customer_details,
+        conversations=conv_list,
+        messages=messages,
+        total_conversations=len(conv_list),
+        total_messages=len(messages),
+    )

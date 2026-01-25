@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ConversationSidebar } from "@/components/chat/conversation-sidebar";
+import { CustomerThreadSidebar } from "@/components/chat/customer-thread-sidebar";
 import { ModernChatMessage, ModernChatMessageProps } from "@/components/chat/modern-chat-message";
 import { CustomerPanel } from "@/components/chat/customer-panel";
 import { VoiceCallBanner } from "@/components/chat/voice-call-banner";
@@ -10,8 +10,9 @@ import {
   conversationsApi,
   voiceApi,
   MessageResponse,
-  ConversationListItem,
+  CustomerThreadItem,
   CustomerDetails,
+  ConversationListItem,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -26,9 +27,11 @@ import {
   Loader2,
   Sparkles,
   Phone,
+  Mail,
   PanelRightOpen,
   PanelRightClose,
   Crown,
+  Clock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -43,11 +46,52 @@ interface CallSummaryData {
 }
 
 interface ConversationState {
-  conversationId: string | null;
+  customerId: string | null;
+  activeConversationId: string | null;
   currentAgent: string;
   messages: ModernChatMessageProps[];
+  conversations: ConversationListItem[];
   frustrationLevel: number;
   isLoading: boolean;
+}
+
+// Extend message type to include conversation context
+interface UnifiedMessage extends ModernChatMessageProps {
+  conversationId?: string;
+  channel?: string;
+}
+
+function formatDateTime(dateString: string): string {
+  const date = new Date(dateString);
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+function getChannelIcon(channel?: string) {
+  switch (channel) {
+    case "voice":
+      return <Phone className="h-3 w-3" />;
+    case "email":
+      return <Mail className="h-3 w-3" />;
+    default:
+      return <MessageSquare className="h-3 w-3" />;
+  }
+}
+
+function getChannelLabel(channel?: string) {
+  switch (channel) {
+    case "voice":
+      return "Voice Call";
+    case "email":
+      return "Email";
+    default:
+      return "Chat";
+  }
 }
 
 export default function ConversationsPage() {
@@ -56,14 +100,16 @@ export default function ConversationsPage() {
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
 
   const [state, setState] = React.useState<ConversationState>({
-    conversationId: null,
+    customerId: null,
+    activeConversationId: null,
     currentAgent: "main_support",
     messages: [],
+    conversations: [],
     frustrationLevel: 0,
     isLoading: false,
   });
 
-  const [conversationList, setConversationList] = React.useState<ConversationListItem[]>([]);
+  const [threadList, setThreadList] = React.useState<CustomerThreadItem[]>([]);
   const [listLoading, setListLoading] = React.useState(false);
   const [showNewConversation, setShowNewConversation] = React.useState(false);
   const [showCustomerPanel, setShowCustomerPanel] = React.useState(true);
@@ -99,51 +145,86 @@ export default function ConversationsPage() {
     }
   }, [state.messages, callSummaries]);
 
-  // Load conversations
-  const loadConversations = React.useCallback(async () => {
+  // Load customer threads
+  const loadCustomerThreads = React.useCallback(async () => {
     if (!user?.tenantId) return;
     setListLoading(true);
     try {
-      const response = await conversationsApi.list(user.tenantId);
-      setConversationList(response.conversations);
+      const response = await conversationsApi.listCustomerThreads(user.tenantId);
+      setThreadList(response.threads);
     } catch (error) {
-      console.error("Failed to load conversations:", error);
+      console.error("Failed to load customer threads:", error);
     } finally {
       setListLoading(false);
     }
   }, [user?.tenantId]);
 
   React.useEffect(() => {
-    loadConversations();
-  }, [loadConversations]);
+    loadCustomerThreads();
+  }, [loadCustomerThreads]);
 
-  // Load conversation history
-  const loadConversationHistory = async (conversationId: string) => {
+  // Load customer thread history (all conversations and messages)
+  const loadCustomerHistory = async (customerId: string) => {
     setState((prev) => ({ ...prev, isLoading: true }));
     try {
-      const history = await conversationsApi.getHistory(conversationId);
-      const messages: ModernChatMessageProps[] = history.messages.map((msg) => ({
-        role: msg.role as "customer" | "agent" | "system",
-        content: msg.content,
-        agentType: msg.agent_type || undefined,
-        timestamp: msg.created_at,
-        toolCalls: msg.tools_called || undefined,
-      }));
+      const history = await conversationsApi.getCustomerThreadHistory(customerId);
+
+      // Build unified message list with channel markers
+      const unifiedMessages: UnifiedMessage[] = [];
+      let currentConversationId: string | null = null;
+
+      for (const msg of history.messages) {
+        // Find which conversation this message belongs to
+        const msgConv = history.conversations.find((c) => {
+          // Messages are sorted chronologically, so we match by checking if the message time is within conversation timeframe
+          const msgTime = new Date(msg.created_at).getTime();
+          const startTime = new Date(c.started_at).getTime();
+          const endTime = c.ended_at ? new Date(c.ended_at).getTime() : Date.now();
+          return msgTime >= startTime && msgTime <= endTime;
+        }) || history.conversations[0];
+
+        // Insert channel separator if conversation changes
+        if (msgConv && msgConv.id !== currentConversationId) {
+          currentConversationId = msgConv.id;
+          unifiedMessages.push({
+            role: "system" as const,
+            content: `${getChannelLabel(msgConv.channel)} - ${formatDateTime(msgConv.started_at)}`,
+            timestamp: msgConv.started_at,
+            conversationId: msgConv.id,
+            channel: msgConv.channel,
+          });
+        }
+
+        unifiedMessages.push({
+          role: msg.role as "customer" | "agent" | "system",
+          content: msg.content,
+          agentType: msg.agent_type || undefined,
+          timestamp: msg.created_at,
+          toolCalls: msg.tools_called || undefined,
+          conversationId: msgConv?.id,
+          channel: msgConv?.channel,
+        });
+      }
+
+      // Find the most recent active conversation
+      const activeConv = history.conversations.find((c) => c.status === "active") || history.conversations[0];
 
       setState({
-        conversationId: history.conversation_id,
-        currentAgent: history.current_agent || "main_support",
-        messages,
+        customerId: history.customer_id,
+        activeConversationId: activeConv?.id || null,
+        currentAgent: activeConv?.current_agent || "main_support",
+        messages: unifiedMessages,
+        conversations: history.conversations,
         frustrationLevel: 0,
         isLoading: false,
       });
 
       setCurrentCustomerDetails(history.customer || null);
-      setCurrentBookingPnr(history.booking_pnr || null);
+      setCurrentBookingPnr(null); // Will be updated from conversation if needed
       setShowNewConversation(false);
-      setCallSummaries([]); // Reset call summaries for new conversation
+      setCallSummaries([]);
     } catch (error) {
-      console.error("Failed to load conversation history:", error);
+      console.error("Failed to load customer history:", error);
       setState((prev) => ({ ...prev, isLoading: false }));
     }
   };
@@ -171,9 +252,11 @@ export default function ConversationsPage() {
       });
 
       setState({
-        conversationId: response.conversation_id,
+        customerId: null,
+        activeConversationId: response.conversation_id,
         currentAgent: response.current_agent,
         messages: [],
+        conversations: [],
         frustrationLevel: 0,
         isLoading: false,
       });
@@ -190,7 +273,7 @@ export default function ConversationsPage() {
       setCurrentBookingPnr(newBookingPnr || null);
       setShowNewConversation(false);
       setCallSummaries([]);
-      loadConversations();
+      loadCustomerThreads();
 
       // Reset form
       setNewCustomerInfo({ name: "", email: "", phone: "", loyaltyTier: "" });
@@ -204,7 +287,7 @@ export default function ConversationsPage() {
   // Send message
   const sendMessage = async () => {
     const content = inputValue.trim();
-    if (!content || !state.conversationId) return;
+    if (!content || !state.activeConversationId) return;
 
     // Clear input immediately
     setInputValue("");
@@ -224,7 +307,7 @@ export default function ConversationsPage() {
 
     try {
       const response: MessageResponse = await conversationsApi.sendMessage(
-        state.conversationId,
+        state.activeConversationId,
         content
       );
 
@@ -273,7 +356,7 @@ export default function ConversationsPage() {
         }));
       }
 
-      loadConversations();
+      loadCustomerThreads();
     } catch (error) {
       console.error("Failed to send message:", error);
       const errorMessage: ModernChatMessageProps = {
@@ -297,24 +380,12 @@ export default function ConversationsPage() {
     }
   };
 
-  // Delete conversation
-  const deleteConversation = async (conversationId: string) => {
-    try {
-      await conversationsApi.delete(conversationId);
-      await loadConversations();
-      if (state.conversationId === conversationId) {
-        setState({
-          conversationId: null,
-          currentAgent: "main_support",
-          messages: [],
-          frustrationLevel: 0,
-          isLoading: false,
-        });
-      }
-      setDeleteConfirmId(null);
-    } catch (error) {
-      console.error("Failed to delete conversation:", error);
-    }
+  // Delete customer thread (all conversations)
+  const deleteCustomerThread = async (customerId: string) => {
+    // For now, just log - in production you'd delete all conversations for this customer
+    console.log("Delete all conversations for customer:", customerId);
+    setDeleteConfirmId(null);
+    // TODO: Implement backend endpoint to delete all conversations for a customer
   };
 
   // Save customer updates
@@ -325,9 +396,9 @@ export default function ConversationsPage() {
     loyaltyTier?: string;
     bookingPnr?: string;
   }) => {
-    if (!state.conversationId) return;
+    if (!state.activeConversationId) return;
 
-    await conversationsApi.updateConversationCustomer(state.conversationId, {
+    await conversationsApi.updateConversationCustomer(state.activeConversationId, {
       name: data.name || undefined,
       email: data.email || undefined,
       phone: data.phone || undefined,
@@ -345,7 +416,7 @@ export default function ConversationsPage() {
       is_vip: ["platinum", "diamond"].includes(data.loyaltyTier || ""),
     });
     setCurrentBookingPnr(data.bookingPnr || null);
-    await loadConversations();
+    await loadCustomerThreads();
   };
 
   // Voice call handlers
@@ -413,9 +484,11 @@ export default function ConversationsPage() {
   // Reset to show new conversation form
   const showNewConversationForm = () => {
     setState({
-      conversationId: null,
+      customerId: null,
+      activeConversationId: null,
       currentAgent: "main_support",
       messages: [],
+      conversations: [],
       frustrationLevel: 0,
       isLoading: false,
     });
@@ -429,22 +502,46 @@ export default function ConversationsPage() {
     currentCustomerDetails?.loyalty_tier || newCustomerInfo.loyaltyTier || ""
   );
 
+  // Render a channel separator in the message list
+  const renderChannelSeparator = (message: UnifiedMessage) => {
+    const isChannelMarker = message.role === "system" && message.channel;
+    if (!isChannelMarker) return null;
+
+    return (
+      <div className="flex items-center gap-3 my-4 px-4">
+        <div className="flex-1 h-px bg-slate-200 dark:bg-slate-700" />
+        <div className={cn(
+          "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium",
+          message.channel === "voice"
+            ? "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+            : message.channel === "email"
+            ? "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400"
+            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400"
+        )}>
+          {getChannelIcon(message.channel)}
+          <span>{message.content}</span>
+        </div>
+        <div className="flex-1 h-px bg-slate-200 dark:bg-slate-700" />
+      </div>
+    );
+  };
+
   return (
     <div className="flex h-[calc(100vh-64px)] bg-slate-100 dark:bg-slate-950">
-      {/* Sidebar */}
-      <ConversationSidebar
-        conversations={conversationList}
-        selectedId={state.conversationId}
-        onSelect={loadConversationHistory}
+      {/* Sidebar - Customer Threads */}
+      <CustomerThreadSidebar
+        threads={threadList}
+        selectedCustomerId={state.customerId}
+        onSelectCustomer={loadCustomerHistory}
         onNewConversation={showNewConversationForm}
-        onDelete={(id) => {
+        onDeleteThread={(id) => {
           if (deleteConfirmId === id) {
-            deleteConversation(id);
+            deleteCustomerThread(id);
           } else {
             setDeleteConfirmId(id);
           }
         }}
-        onRefresh={loadConversations}
+        onRefresh={loadCustomerThreads}
         isLoading={listLoading}
       />
 
@@ -575,7 +672,7 @@ export default function ConversationsPage() {
               </div>
             </div>
           </div>
-        ) : state.conversationId ? (
+        ) : state.customerId || state.activeConversationId ? (
           // Chat Interface
           <div className="flex-1 flex min-h-0">
             {/* Chat Area */}
@@ -587,12 +684,26 @@ export default function ConversationsPage() {
                     <MessageSquare className="h-5 w-5 text-white" />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-slate-900 dark:text-slate-100">
-                      {currentCustomerDetails?.name || "Conversation"}
-                    </h3>
-                    <p className="text-sm text-slate-500">
-                      {state.currentAgent.replace("_", " ")}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-semibold text-slate-900 dark:text-slate-100">
+                        {currentCustomerDetails?.name || "Customer"}
+                      </h3>
+                      {isVip && (
+                        <Crown className="h-4 w-4 text-amber-500" />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 text-sm text-slate-500">
+                      <span>{state.currentAgent.replace("_", " ")}</span>
+                      {state.conversations.length > 1 && (
+                        <>
+                          <span>|</span>
+                          <span className="flex items-center gap-1">
+                            <Clock className="h-3 w-3" />
+                            {state.conversations.length} interactions
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -660,9 +771,20 @@ export default function ConversationsPage() {
                   </div>
                 ) : (
                   <>
-                    {state.messages.map((message, index) => (
-                      <ModernChatMessage key={index} {...message} />
-                    ))}
+                    {state.messages.map((message, index) => {
+                      const unifiedMessage = message as UnifiedMessage;
+
+                      // Render channel separator for system messages that mark channel changes
+                      if (unifiedMessage.channel && unifiedMessage.role === "system") {
+                        return (
+                          <React.Fragment key={index}>
+                            {renderChannelSeparator(unifiedMessage)}
+                          </React.Fragment>
+                        );
+                      }
+
+                      return <ModernChatMessage key={index} {...message} />;
+                    })}
                     {state.isLoading && (
                       <ModernChatMessage
                         role="agent"
@@ -726,10 +848,10 @@ export default function ConversationsPage() {
                 <MessageSquare className="h-10 w-10 text-slate-400" />
               </div>
               <h3 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                Select a Conversation
+                Select a Customer
               </h3>
               <p className="text-slate-500 mt-2 max-w-sm">
-                Choose a conversation from the list or start a new one to begin chatting
+                Choose a customer from the list to view their complete interaction history across all channels
               </p>
               <Button
                 onClick={showNewConversationForm}
