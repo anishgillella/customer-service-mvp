@@ -32,8 +32,12 @@ class MainSupportAgent(BaseAgent):
         "lookup_booking",
         "modify_booking",
         "cancel_booking",
+        "get_seat_map",
+        "select_seat",
         "search_knowledge_base",
         "send_notification",
+        "send_email",
+        "get_customer_email",
         "transfer_to_complaints",
         "transfer_to_vip",
         "escalate_to_human",
@@ -113,8 +117,16 @@ When you're not sure what the customer needs:
 - Help with seat selection
 - Process booking changes and cancellations
 - Search the knowledge base for policies and procedures
-- Send confirmation emails and notifications
+- Send emails to customers (booking confirmations, flight details, etc.)
+- Send confirmation notifications
 - Create support tickets for issues you cannot resolve
+
+## Sending Emails
+When a customer asks you to send them an email (e.g., "Can you email me my booking details?"):
+1. First check if you have their email address (from the booking or context)
+2. If not, use get_customer_email tool with their PNR, or ask them directly
+3. Use the send_email tool to compose and send the email
+4. Confirm to the customer that the email has been sent
 
 ## What You CANNOT Do
 - Access payment card details (customers must enter these themselves)

@@ -24,6 +24,7 @@ class ToolErrorCode(str, Enum):
     RATE_LIMITED = "RATE_LIMITED"
     BUSINESS_RULE_VIOLATION = "BUSINESS_RULE_VIOLATION"
     INTERNAL_ERROR = "INTERNAL_ERROR"
+    EXTERNAL_SERVICE_ERROR = "EXTERNAL_SERVICE_ERROR"
 
 
 @dataclass
@@ -72,6 +73,23 @@ class ToolResult:
 
 
 @dataclass
+class CustomerContext:
+    """Customer information for tools."""
+
+    name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+
+
+@dataclass
+class TenantContext:
+    """Tenant information for tools."""
+
+    name: str = "SkyWay Airlines"
+    support_email: str = "support@skyway.com"
+
+
+@dataclass
 class ToolContext:
     """
     Context provided to tools during execution.
@@ -84,6 +102,10 @@ class ToolContext:
     customer_id: str | None = None
     booking_pnr: str | None = None  # Current booking being discussed
     channel: str = "chat"
+
+    # Customer and tenant info for tools that need them (e.g., email)
+    customer: CustomerContext | None = None
+    tenant: TenantContext | None = None
 
     # Additional context that tools might need
     extra: dict[str, Any] = field(default_factory=dict)
@@ -257,7 +279,13 @@ def _initialize_default_tools(registry: ToolRegistry) -> None:
     """Initialize the registry with default tools."""
     # Import here to avoid circular imports
     from app.agents.tools.flight_tools import GetFlightStatusTool, SearchFlightsTool
-    from app.agents.tools.booking_tools import LookupBookingTool, ModifyBookingTool, CancelBookingTool
+    from app.agents.tools.booking_tools import (
+        LookupBookingTool,
+        ModifyBookingTool,
+        CancelBookingTool,
+        GetSeatMapTool,
+        SelectSeatTool,
+    )
     from app.agents.tools.knowledge_tools import SearchKnowledgeBaseTool
     from app.agents.tools.escalation_tools import (
         EscalateToHumanTool,
@@ -265,6 +293,7 @@ def _initialize_default_tools(registry: ToolRegistry) -> None:
         TransferToVIPTool,
     )
     from app.agents.tools.notification_tools import SendNotificationTool
+    from app.agents.tools.email_tools import SendEmailTool, GetCustomerEmailTool
 
     # Register all tools
     tools = [
@@ -273,11 +302,15 @@ def _initialize_default_tools(registry: ToolRegistry) -> None:
         LookupBookingTool(),
         ModifyBookingTool(),
         CancelBookingTool(),
+        GetSeatMapTool(),
+        SelectSeatTool(),
         SearchKnowledgeBaseTool(),
         EscalateToHumanTool(),
         TransferToComplaintsTool(),
         TransferToVIPTool(),
         SendNotificationTool(),
+        SendEmailTool(),
+        GetCustomerEmailTool(),
     ]
 
     for tool in tools:

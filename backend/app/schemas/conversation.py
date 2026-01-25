@@ -152,3 +152,56 @@ class ConversationHistoryResponse(BaseModel):
     booking_pnr: str | None = None
     messages: list[MessageHistoryItem]
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+# Customer-grouped conversation schemas
+class CustomerConversationItem(BaseModel):
+    """A single conversation within a customer's history."""
+
+    id: str
+    channel: str
+    status: str
+    started_at: datetime
+    ended_at: datetime | None = None
+    message_count: int = 0
+    summary: str | None = None
+    current_agent: str | None = None
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerThreadItem(BaseModel):
+    """A customer thread containing all their conversations."""
+
+    customer_id: str
+    customer_name: str | None = None
+    customer_email: str | None = None
+    customer_phone: str | None = None
+    loyalty_tier: str | None = None
+    is_vip: bool = False
+    conversation_count: int = 0
+    total_message_count: int = 0
+    last_interaction: datetime | None = None
+    conversations: list[CustomerConversationItem] = Field(default_factory=list)
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerThreadListResponse(BaseModel):
+    """Response for listing customer threads."""
+
+    threads: list[CustomerThreadItem]
+    total: int
+
+
+class CustomerThreadHistoryResponse(BaseModel):
+    """Full customer thread with all messages from all conversations."""
+
+    customer_id: str
+    customer: CustomerDetails | None = None
+    conversations: list[ConversationListItem] = Field(default_factory=list)
+    messages: list[MessageHistoryItem] = Field(default_factory=list)
+    total_conversations: int = 0
+    total_messages: int = 0

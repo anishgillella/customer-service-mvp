@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import close_db, init_db
-from app.api.routes import auth, health, tenants, users, conversations, vapi, twilio, chat_widget, email, communications
+from app.api.routes import auth, health, tenants, users, conversations, vapi, chat_widget, email, communications
 
 
 @asynccontextmanager
@@ -76,7 +76,6 @@ def create_app() -> FastAPI:
 
     # Channel routes
     app.include_router(vapi.router, prefix=settings.api_v1_prefix)
-    app.include_router(twilio.router, prefix=settings.api_v1_prefix)
     app.include_router(chat_widget.router, prefix=settings.api_v1_prefix)
     app.include_router(email.router, prefix=settings.api_v1_prefix)
 

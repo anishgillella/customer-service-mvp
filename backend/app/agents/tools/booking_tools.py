@@ -274,6 +274,280 @@ class ModifyBookingTool(BaseTool):
         })
 
 
+class GetSeatMapTool(BaseTool):
+    """
+    Gets available seats for a flight segment.
+    """
+
+    name: ClassVar[str] = "get_seat_map"
+    description: ClassVar[str] = (
+        "Get available seats on a flight for seat selection. "
+        "Shows seat map with available and occupied seats. "
+        "Use this when a customer wants to choose or change their seat."
+    )
+
+    @classmethod
+    def get_parameters_schema(cls) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "pnr": {
+                    "type": "string",
+                    "description": "6-character booking reference (PNR)",
+                },
+                "segment_id": {
+                    "type": "string",
+                    "description": "Flight segment ID (usually 'seg_1' for the first flight)",
+                    "default": "seg_1",
+                },
+            },
+            "required": ["pnr"],
+        }
+
+    async def execute(
+        self,
+        context: ToolContext,
+        pnr: str,
+        segment_id: str = "seg_1",
+    ) -> ToolResult:
+        """Get seat map for a flight."""
+        logger.info(f"Getting seat map for {pnr}, segment {segment_id}")
+
+        # Generate deterministic seat map
+        seed = hash(f"{pnr}_{segment_id}")
+        random.seed(seed)
+
+        # Simulate an aircraft with rows 1-35
+        rows = list(range(1, 36))
+        seats_per_row = ["A", "B", "C", "D", "E", "F"]  # 3-3 config
+
+        # Define seat categories
+        exit_rows = [12, 21]
+        extra_legroom_rows = [1, 2, 3, 12, 13, 21, 22]
+        business_rows = list(range(1, 5))
+
+        available_seats = []
+        occupied_seats = []
+
+        for row in rows:
+            for seat_letter in seats_per_row:
+                seat_code = f"{row}{seat_letter}"
+
+                # Determine if seat is available (60% available)
+                is_available = random.random() > 0.4
+
+                # Determine seat characteristics
+                is_window = seat_letter in ["A", "F"]
+                is_aisle = seat_letter in ["C", "D"]
+                is_middle = seat_letter in ["B", "E"]
+                is_exit_row = row in exit_rows
+                is_extra_legroom = row in extra_legroom_rows
+                is_business = row in business_rows
+
+                # Pricing
+                base_price = 0
+                if is_extra_legroom:
+                    base_price = 45
+                if is_exit_row:
+                    base_price = 65
+                if is_business:
+                    base_price = 0  # Included in fare
+                if is_window or is_aisle:
+                    base_price = max(base_price, 15)
+
+                seat_info = {
+                    "seat": seat_code,
+                    "row": row,
+                    "column": seat_letter,
+                    "available": is_available,
+                    "characteristics": {
+                        "window": is_window,
+                        "aisle": is_aisle,
+                        "middle": is_middle,
+                        "exit_row": is_exit_row,
+                        "extra_legroom": is_extra_legroom,
+                        "business_class": is_business,
+                    },
+                    "price": {
+                        "amount": base_price,
+                        "currency": "USD",
+                    },
+                }
+
+                if is_available:
+                    available_seats.append(seat_info)
+                else:
+                    occupied_seats.append(seat_code)
+
+        # Group available seats by type
+        window_seats = [s for s in available_seats if s["characteristics"]["window"]]
+        aisle_seats = [s for s in available_seats if s["characteristics"]["aisle"]]
+        exit_row_seats = [s for s in available_seats if s["characteristics"]["exit_row"]]
+        extra_legroom_seats = [s for s in available_seats if s["characteristics"]["extra_legroom"]]
+
+        return ToolResult.ok({
+            "pnr": pnr.upper(),
+            "segment_id": segment_id,
+            "aircraft": {
+                "type": random.choice(["Boeing 737-800", "Airbus A320", "Boeing 777-300ER"]),
+                "configuration": "3-3",
+                "total_rows": len(rows),
+            },
+            "summary": {
+                "total_seats": len(rows) * len(seats_per_row),
+                "available": len(available_seats),
+                "occupied": len(occupied_seats),
+            },
+            "recommendations": {
+                "window_seats": [s["seat"] for s in window_seats[:5]],
+                "aisle_seats": [s["seat"] for s in aisle_seats[:5]],
+                "exit_row_seats": [s["seat"] for s in exit_row_seats],
+                "extra_legroom_seats": [s["seat"] for s in extra_legroom_seats[:5]],
+            },
+            "available_seats": available_seats,
+        })
+
+
+class SelectSeatTool(BaseTool):
+    """
+    Selects a seat for a passenger on a booking.
+    """
+
+    name: ClassVar[str] = "select_seat"
+    description: ClassVar[str] = (
+        "Select or change a seat for a passenger on a booking. "
+        "Use this after showing available seats from get_seat_map. "
+        "Requires the PNR, passenger ID, and desired seat."
+    )
+
+    @classmethod
+    def get_parameters_schema(cls) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "pnr": {
+                    "type": "string",
+                    "description": "6-character booking reference (PNR)",
+                },
+                "passenger_id": {
+                    "type": "string",
+                    "description": "Passenger ID (usually 'pax_1')",
+                    "default": "pax_1",
+                },
+                "seat": {
+                    "type": "string",
+                    "description": "Desired seat (e.g., '12A', '23F')",
+                },
+                "segment_id": {
+                    "type": "string",
+                    "description": "Flight segment ID",
+                    "default": "seg_1",
+                },
+            },
+            "required": ["pnr", "seat"],
+        }
+
+    async def execute(
+        self,
+        context: ToolContext,
+        pnr: str,
+        seat: str,
+        passenger_id: str = "pax_1",
+        segment_id: str = "seg_1",
+    ) -> ToolResult:
+        """Select a seat for a passenger."""
+        logger.info(f"Selecting seat {seat} for {passenger_id} on booking {pnr}")
+
+        # Validate seat format
+        seat = seat.upper()
+        if len(seat) < 2 or len(seat) > 3:
+            return ToolResult.fail(
+                ToolErrorCode.INVALID_PARAMETERS,
+                f"Invalid seat format: {seat}",
+                suggestions=["Seat format should be like '12A', '23F', '4B'"],
+            )
+
+        # Parse row and column
+        try:
+            row = int(seat[:-1])
+            column = seat[-1]
+        except ValueError:
+            return ToolResult.fail(
+                ToolErrorCode.INVALID_PARAMETERS,
+                f"Invalid seat format: {seat}",
+            )
+
+        if row < 1 or row > 40 or column not in "ABCDEFGHIJ":
+            return ToolResult.fail(
+                ToolErrorCode.INVALID_PARAMETERS,
+                f"Invalid seat: {seat}",
+            )
+
+        # Check if seat is available using same seed as seat map
+        seed = hash(f"{pnr}_{segment_id}_{seat}")
+        random.seed(seed)
+        is_available = random.random() > 0.4
+
+        if not is_available:
+            return ToolResult.fail(
+                ToolErrorCode.BUSINESS_RULE_VIOLATION,
+                f"Seat {seat} is not available",
+                suggestions=[
+                    "Use get_seat_map to see available seats",
+                    "Choose a different seat",
+                ],
+            )
+
+        # Determine if there's a charge
+        exit_rows = [12, 21]
+        extra_legroom_rows = [1, 2, 3, 12, 13, 21, 22]
+        is_window = column in ["A", "F"]
+        is_aisle = column in ["C", "D"]
+
+        price = 0
+        if row in exit_rows:
+            price = 65
+        elif row in extra_legroom_rows:
+            price = 45
+        elif is_window or is_aisle:
+            price = 15
+
+        # Update mock booking if it exists
+        for key, booking in MOCK_BOOKINGS.items():
+            if booking.get("pnr", "").upper() == pnr.upper():
+                for seg in booking.get("segments", []):
+                    if seg.get("id") == segment_id:
+                        for s in seg.get("seats", []):
+                            if s.get("passenger_id") == passenger_id:
+                                s["seat"] = seat
+                                break
+                break
+
+        return ToolResult.ok({
+            "success": True,
+            "pnr": pnr.upper(),
+            "passenger_id": passenger_id,
+            "segment_id": segment_id,
+            "seat_assigned": seat,
+            "seat_characteristics": {
+                "row": row,
+                "column": column,
+                "window": is_window,
+                "aisle": is_aisle,
+                "exit_row": row in exit_rows,
+                "extra_legroom": row in extra_legroom_rows,
+            },
+            "charge": {
+                "amount": price,
+                "currency": "USD",
+            },
+            "confirmation_message": (
+                f"Seat {seat} has been assigned. "
+                + (f"A charge of ${price} will be applied." if price > 0 else "No additional charge.")
+            ),
+        })
+
+
 class CancelBookingTool(BaseTool):
     """
     Cancels a booking and calculates refund.

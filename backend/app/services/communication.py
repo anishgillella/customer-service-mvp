@@ -2,7 +2,7 @@
 Communication Service.
 
 Unified service for managing all customer communications across channels
-(Voice, SMS, Email, Chat).
+(Voice, Email, Chat).
 
 Features:
 - Save voice calls to database when they end
@@ -27,7 +27,7 @@ from app.models.customer import Customer
 logger = logging.getLogger(__name__)
 
 # Type alias for channel filter
-ChannelFilter = Literal["all", "voice", "chat", "email", "sms"]
+ChannelFilter = Literal["all", "voice", "chat", "email"]
 
 
 class CommunicationService:
@@ -277,7 +277,6 @@ class CommunicationService:
                 "voice": Channel.VOICE,
                 "chat": Channel.CHAT,
                 "email": Channel.EMAIL,
-                "sms": Channel.SMS,
             }
             if channel in channel_map:
                 query = query.where(Conversation.channel == channel_map[channel])
@@ -469,6 +468,120 @@ class CommunicationService:
             communication["recipient_email"] = metadata.get("recipient_email")
 
         return communication
+
+    # -------------------------------------------------------------------------
+    # Grouped Communications (by Customer)
+    # -------------------------------------------------------------------------
+
+    async def list_communications_grouped(
+        self,
+        db: AsyncSession,
+        tenant_id: str,
+        channel: ChannelFilter = "all",
+        status: str | None = None,
+        search: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """
+        List communications grouped by customer.
+
+        Returns customers with their communication history, ordered by most recent interaction.
+
+        Args:
+            db: Database session
+            tenant_id: Tenant ID
+            channel: Filter by channel
+            status: Filter by status
+            search: Search in transcript/summary
+            limit: Max customer results
+            offset: Skip first N customers
+
+        Returns:
+            Dict with customer_groups list and total count
+        """
+        # First get all matching communications
+        all_comms_result = await self.list_communications(
+            db=db,
+            tenant_id=tenant_id,
+            channel=channel,
+            status=status,
+            search=search,
+            limit=500,  # Get enough to group
+            offset=0,
+        )
+        all_comms = all_comms_result["communications"]
+
+        # Group by customer
+        customer_groups: dict[str, dict] = {}
+
+        for comm in all_comms:
+            # Get customer identifier (id, phone, email, or name)
+            customer = comm.get("customer") or {}
+            customer_id = customer.get("id")
+            customer_phone = customer.get("phone")
+            customer_email = customer.get("email")
+            customer_name = customer.get("name") or "Unknown Customer"
+
+            # Create unique key for customer
+            if customer_id:
+                key = f"id:{customer_id}"
+            elif customer_phone:
+                key = f"phone:{customer_phone}"
+            elif customer_email:
+                key = f"email:{customer_email}"
+            else:
+                key = f"name:{customer_name}"
+
+            if key not in customer_groups:
+                customer_groups[key] = {
+                    "customer_id": customer_id,
+                    "customer_name": customer_name,
+                    "customer_email": customer_email,
+                    "customer_phone": customer_phone,
+                    "communications": [],
+                    "channel_counts": {"voice": 0, "chat": 0, "email": 0, "sms": 0},
+                    "total_communications": 0,
+                    "has_active": False,
+                    "last_interaction": None,
+                }
+
+            group = customer_groups[key]
+            group["communications"].append(comm)
+            group["total_communications"] += 1
+
+            # Track channel counts
+            ch = comm.get("channel", "chat")
+            if ch in group["channel_counts"]:
+                group["channel_counts"][ch] += 1
+
+            # Track if any are active
+            if comm.get("status") == "active":
+                group["has_active"] = True
+
+            # Track last interaction
+            comm_time = comm.get("started_at")
+            if comm_time:
+                if not group["last_interaction"] or comm_time > group["last_interaction"]:
+                    group["last_interaction"] = comm_time
+
+        # Convert to list and sort by last interaction
+        groups_list = list(customer_groups.values())
+        groups_list.sort(
+            key=lambda g: g["last_interaction"] or "",
+            reverse=True
+        )
+
+        # Apply pagination
+        total = len(groups_list)
+        paginated = groups_list[offset:offset + limit]
+
+        return {
+            "customer_groups": paginated,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
 
     # -------------------------------------------------------------------------
     # Customer Communication History

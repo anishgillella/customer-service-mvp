@@ -115,12 +115,15 @@ class TransferToComplaintsTool(BaseTool):
     name: ClassVar[str] = "transfer_to_complaints"
     description: ClassVar[str] = (
         "Transfer this conversation to the Complaints specialist agent. "
+        "IMPORTANT: Before calling this tool, you MUST first tell the customer that you'd like "
+        "to connect them with a specialist who can better assist with their concern, and confirm "
+        "they are okay with being transferred. Say something like: 'I'd like to connect you with "
+        "our customer care specialist who can better assist you with this. Is that okay?' "
+        "Only call this tool AFTER the customer agrees. "
         "Use this when: "
-        "1) The customer is frustrated or upset (high frustration detected), "
+        "1) The customer is frustrated or upset, "
         "2) The customer mentions wanting compensation, "
-        "3) The customer has a complaint about service, "
-        "4) The customer uses words like 'ridiculous', 'unacceptable', 'terrible'. "
-        "The Complaints agent has a calm, empathetic persona better suited for these situations."
+        "3) The customer has a complaint about service."
     )
 
     @classmethod
@@ -183,12 +186,14 @@ class TransferToVIPTool(BaseTool):
     name: ClassVar[str] = "transfer_to_vip"
     description: ClassVar[str] = (
         "Transfer this conversation to the VIP Concierge agent. "
-        "Use this when: "
-        "1) You discover the customer is a Gold or Platinum loyalty member, "
-        "2) The customer has a Business or First class booking, "
-        "3) The customer is a high-value corporate account, "
-        "4) The booking value is over $5,000. "
-        "VIP customers deserve personalized, premium service."
+        "IMPORTANT: Before calling this tool, you MUST first inform the customer that as a valued "
+        "member/premium customer, you'd like to connect them with their dedicated VIP concierge "
+        "for personalized assistance. Say something like: 'As a valued [Gold/Platinum] member, "
+        "I'd like to connect you with your dedicated VIP concierge who can provide you with "
+        "premium personalized service. Would you like me to transfer you?' "
+        "Only call this tool AFTER the customer agrees. "
+        "Use this when the customer is a Gold/Platinum member, has Business/First class, "
+        "or has a high-value booking."
     )
 
     @classmethod

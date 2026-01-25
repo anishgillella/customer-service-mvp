@@ -333,8 +333,12 @@ class VoiceChannelHandler(ChannelHandler):
             cancel_booking,
             search_knowledge_base,
             escalate_to_human,
+            get_seat_map,
+            select_seat,
+            send_email,
+            get_customer_email,
         )
-        from app.agents.base import ToolContext, TenantInfo
+        from app.agents.base import ToolContext, TenantInfo, CustomerInfo
 
         # Build tool context
         tenant = TenantInfo(
@@ -362,6 +366,10 @@ class VoiceChannelHandler(ChannelHandler):
             "cancel_booking": cancel_booking,
             "search_knowledge_base": search_knowledge_base,
             "escalate_to_human": escalate_to_human,
+            "get_seat_map": get_seat_map,
+            "select_seat": select_seat,
+            "send_email": send_email,
+            "get_customer_email": get_customer_email,
             "transfer_to_complaints": self._handle_transfer_to_complaints,
             "transfer_to_vip": self._handle_transfer_to_vip,
         }

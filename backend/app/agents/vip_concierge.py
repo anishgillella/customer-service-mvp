@@ -30,8 +30,12 @@ class VIPConciergeAgent(BaseAgent):
         "lookup_booking",
         "modify_booking",
         "cancel_booking",
+        "get_seat_map",
+        "select_seat",
         "search_knowledge_base",
         "send_notification",
+        "send_email",
+        "get_customer_email",
         "escalate_to_human",
     ]
 

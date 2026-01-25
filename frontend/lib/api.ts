@@ -290,6 +290,45 @@ export interface ConversationHistory {
   metadata: Record<string, unknown>;
 }
 
+// Customer Thread Types (Grouped by Customer)
+export interface CustomerConversationItem {
+  id: string;
+  channel: string;
+  status: string;
+  started_at: string;
+  ended_at: string | null;
+  message_count: number;
+  summary: string | null;
+  current_agent: string | null;
+}
+
+export interface CustomerThreadItem {
+  customer_id: string;
+  customer_name: string | null;
+  customer_email: string | null;
+  customer_phone: string | null;
+  loyalty_tier: string | null;
+  is_vip: boolean;
+  conversation_count: number;
+  total_message_count: number;
+  last_interaction: string | null;
+  conversations: CustomerConversationItem[];
+}
+
+export interface CustomerThreadListResponse {
+  threads: CustomerThreadItem[];
+  total: number;
+}
+
+export interface CustomerThreadHistoryResponse {
+  customer_id: string;
+  customer: CustomerDetails | null;
+  conversations: ConversationListItem[];
+  messages: MessageHistoryItem[];
+  total_conversations: number;
+  total_messages: number;
+}
+
 export const conversationsApi = {
   // List all conversations for a tenant
   list: (tenantId: string, status?: string, skip = 0, limit = 50) =>
@@ -406,6 +445,17 @@ export const conversationsApi = {
       method: "PUT",
       body: JSON.stringify(customer),
     }),
+
+  // Customer threads (grouped by customer)
+  listCustomerThreads: (tenantId: string, skip = 0, limit = 50) =>
+    apiRequest<CustomerThreadListResponse>(
+      `/api/v1/conversations/threads?tenant_id=${tenantId}&skip=${skip}&limit=${limit}`
+    ),
+
+  getCustomerThreadHistory: (customerId: string) =>
+    apiRequest<CustomerThreadHistoryResponse>(
+      `/api/v1/conversations/threads/${customerId}`
+    ),
 };
 
 // Voice/VAPI API
@@ -625,6 +675,31 @@ export interface CommunicationListResponse {
   offset: number;
 }
 
+// Customer-grouped communications
+export interface CustomerCommunicationGroup {
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_email: string | null;
+  customer_phone: string | null;
+  communications: Communication[];
+  channel_counts: {
+    voice: number;
+    chat: number;
+    email: number;
+    sms: number;
+  };
+  total_communications: number;
+  has_active: boolean;
+  last_interaction: string | null;
+}
+
+export interface CustomerGroupedCommunicationsResponse {
+  customer_groups: CustomerCommunicationGroup[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export const communicationsApi = {
   // List communications with filtering
   list: (params: {
@@ -661,6 +736,30 @@ export const communicationsApi = {
     apiRequest<Communication[]>(
       `/api/v1/communications/customer/${customerId}/history?tenant_id=${tenantId}&limit=${limit}`
     ),
+
+  // List communications grouped by customer
+  listGroupedByCustomer: (params: {
+    tenant_id: string;
+    channel?: "all" | "voice" | "chat" | "email" | "sms";
+    status?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const searchParams = new URLSearchParams();
+    searchParams.set("tenant_id", params.tenant_id);
+    if (params.channel && params.channel !== "all") {
+      searchParams.set("channel", params.channel);
+    }
+    if (params.status) searchParams.set("status", params.status);
+    if (params.search) searchParams.set("search", params.search);
+    if (params.limit) searchParams.set("limit", params.limit.toString());
+    if (params.offset) searchParams.set("offset", params.offset.toString());
+
+    return apiRequest<CustomerGroupedCommunicationsResponse>(
+      `/api/v1/communications/grouped-by-customer?${searchParams.toString()}`
+    );
+  },
 
   // Get statistics
   getStats: (tenantId: string) =>

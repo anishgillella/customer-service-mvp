@@ -18,6 +18,9 @@
  * <script src="https://cdn.humoniq.ai/widget.js"></script>
  */
 
+// This export is needed to make this file a module for TypeScript
+export {};
+
 // Types
 interface HumoniqSettings {
   tenantId: string;
