@@ -85,6 +85,7 @@ class CommunicationDetail(BaseModel):
 
 # -----------------------------------------------------------------------------
 # Endpoints
+# NOTE: Static routes MUST be defined BEFORE dynamic routes like /{communication_id}
 # -----------------------------------------------------------------------------
 
 @router.get("", response_model=CommunicationListResponse)
@@ -128,77 +129,6 @@ async def list_communications(
 
     except Exception as e:
         logger.exception(f"Failed to list communications: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
-        )
-
-
-@router.get("/{communication_id}")
-async def get_communication(
-    communication_id: str,
-    db: DBSession,
-) -> dict[str, Any]:
-    """
-    Get full details of a specific communication.
-
-    Returns:
-    - Full conversation details
-    - All messages in the conversation
-    - Channel-specific data (transcript, recording for voice, subject for email, etc.)
-    """
-    service = get_communication_service()
-
-    try:
-        result = await service.get_communication(
-            db=db,
-            conversation_id=communication_id,
-        )
-
-        if not result:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Communication {communication_id} not found",
-            )
-
-        return result
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception(f"Failed to get communication {communication_id}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e),
-        )
-
-
-@router.get("/customer/{customer_id}/history")
-async def get_customer_communication_history(
-    customer_id: str,
-    db: DBSession,
-    tenant_id: str = Query(..., description="Tenant ID"),
-    limit: int = Query(20, ge=1, le=100, description="Max results"),
-) -> list[dict[str, Any]]:
-    """
-    Get communication history for a specific customer.
-
-    Returns all communications (across all channels) for this customer,
-    sorted by most recent first.
-    """
-    service = get_communication_service()
-
-    try:
-        result = await service.get_customer_history(
-            db=db,
-            customer_id=customer_id,
-            tenant_id=tenant_id,
-            limit=limit,
-        )
-        return result
-
-    except Exception as e:
-        logger.exception(f"Failed to get customer history: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e),
@@ -289,6 +219,81 @@ async def get_communication_stats(
 
     except Exception as e:
         logger.exception(f"Failed to get communication stats: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+        )
+
+
+@router.get("/customer/{customer_id}/history")
+async def get_customer_communication_history(
+    customer_id: str,
+    db: DBSession,
+    tenant_id: str = Query(..., description="Tenant ID"),
+    limit: int = Query(20, ge=1, le=100, description="Max results"),
+) -> list[dict[str, Any]]:
+    """
+    Get communication history for a specific customer.
+
+    Returns all communications (across all channels) for this customer,
+    sorted by most recent first.
+    """
+    service = get_communication_service()
+
+    try:
+        result = await service.get_customer_history(
+            db=db,
+            customer_id=customer_id,
+            tenant_id=tenant_id,
+            limit=limit,
+        )
+        return result
+
+    except Exception as e:
+        logger.exception(f"Failed to get customer history: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e),
+        )
+
+
+# -----------------------------------------------------------------------------
+# Dynamic routes with {communication_id} - MUST come AFTER static routes
+# -----------------------------------------------------------------------------
+
+@router.get("/{communication_id}")
+async def get_communication(
+    communication_id: str,
+    db: DBSession,
+) -> dict[str, Any]:
+    """
+    Get full details of a specific communication.
+
+    Returns:
+    - Full conversation details
+    - All messages in the conversation
+    - Channel-specific data (transcript, recording for voice, subject for email, etc.)
+    """
+    service = get_communication_service()
+
+    try:
+        result = await service.get_communication(
+            db=db,
+            conversation_id=communication_id,
+        )
+
+        if not result:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Communication {communication_id} not found",
+            )
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to get communication {communication_id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e),

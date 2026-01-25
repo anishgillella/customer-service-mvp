@@ -66,17 +66,6 @@ class CommunicationService:
         Raises:
             ValueError: If tenant_id is not a valid UUID
         """
-        # Validate tenant_id is a valid UUID before proceeding
-        try:
-            tenant_uuid = uuid.UUID(tenant_id)
-        except (ValueError, AttributeError) as e:
-            logger.error(
-                f"Invalid tenant_id '{tenant_id}' for call {call_id}. "
-                "Cannot save to database. Set DEFAULT_TENANT_ID or ensure "
-                "tenant_id is passed correctly from the frontend."
-            )
-            raise ValueError(f"Invalid tenant_id: {tenant_id}") from e
-
         context_data = context_data or {}
 
         # Extract data from call report
@@ -89,32 +78,99 @@ class CommunicationService:
             or context_data.get("customer_name")
         )
 
-        # Try to find existing customer by phone
+        # Normalize phone number for matching (remove all non-digits except +)
+        def normalize_phone(phone: str | None) -> str | None:
+            if not phone:
+                return None
+            # Keep only digits
+            digits = "".join(c for c in phone if c.isdigit())
+            # Add +1 prefix for US numbers if not present
+            if len(digits) == 10:
+                return f"+1{digits}"
+            elif len(digits) == 11 and digits.startswith("1"):
+                return f"+{digits}"
+            elif len(digits) > 0:
+                return f"+{digits}"
+            return None
+
+        normalized_phone = normalize_phone(customer_phone)
+
+        # SMART TENANT DETECTION:
+        # 1. First, try to find existing customer by phone (WITHOUT tenant filter)
+        # 2. If found, use their tenant_id (this auto-detects the tenant from phone)
+        # 3. If not found, fall back to provided tenant_id or DEFAULT_TENANT_ID
         customer = None
         customer_id = None
-        if customer_phone:
+        tenant_uuid = None
+
+        if normalized_phone:
+            # Search for customer by phone across ALL tenants
+            # Try exact match first
             customer_result = await db.execute(
-                select(Customer).where(
-                    Customer.phone == customer_phone,
-                    Customer.tenant_id == tenant_uuid,
-                )
+                select(Customer).where(Customer.phone == normalized_phone)
             )
             customer = customer_result.scalar_one_or_none()
 
-            if not customer and customer_name:
-                # Create new customer
+            # If no exact match, try matching last 10 digits
+            if not customer:
+                digits_only = normalized_phone.lstrip("+")
+                if len(digits_only) >= 10:
+                    last_10 = digits_only[-10:]
+                    customer_result = await db.execute(
+                        select(Customer).where(Customer.phone.like(f"%{last_10}"))
+                    )
+                    customer = customer_result.scalar_one_or_none()
+                    if customer:
+                        logger.info(
+                            f"Matched customer by last 10 digits: {customer_phone} -> {customer.phone}"
+                        )
+
+            if customer:
+                # Found existing customer - use THEIR tenant_id
+                tenant_uuid = customer.tenant_id
+                customer_id = customer.id
+                logger.info(
+                    f"Auto-detected tenant {tenant_uuid} from customer phone {normalized_phone}"
+                )
+
+        # If no customer found, need to determine tenant_id for new records
+        if not tenant_uuid:
+            # Try to use provided tenant_id, then fall back to DEFAULT_TENANT_ID
+            try:
+                tenant_uuid = uuid.UUID(tenant_id)
+            except (ValueError, AttributeError):
+                # Invalid tenant_id provided, this is expected for inbound calls
+                from app.core.config import settings
+                if settings.default_tenant_id:
+                    try:
+                        tenant_uuid = uuid.UUID(settings.default_tenant_id)
+                        logger.info(f"Using DEFAULT_TENANT_ID: {tenant_uuid}")
+                    except (ValueError, AttributeError):
+                        pass
+
+            if not tenant_uuid:
+                logger.error(
+                    f"Cannot determine tenant for call {call_id}. "
+                    "Customer not found and no valid DEFAULT_TENANT_ID configured."
+                )
+                raise ValueError(
+                    f"Cannot determine tenant_id for call. Set DEFAULT_TENANT_ID "
+                    f"or ensure customer exists with phone {customer_phone}"
+                )
+
+            # Create new customer if we have a name
+            if not customer and customer_name and normalized_phone:
                 name_parts = customer_name.strip().split(" ", 1) if customer_name else []
                 customer = Customer(
                     tenant_id=tenant_uuid,
-                    phone=customer_phone,
+                    phone=normalized_phone,
                     first_name=name_parts[0] if name_parts else None,
                     last_name=name_parts[1] if len(name_parts) > 1 else None,
                 )
                 db.add(customer)
                 await db.flush()
-
-            if customer:
                 customer_id = customer.id
+                logger.info(f"Created new customer {customer_id} for phone {normalized_phone}")
 
         # Parse timestamps
         started_at = None
