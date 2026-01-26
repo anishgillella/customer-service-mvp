@@ -25,6 +25,19 @@ from app.models.message import Message, MessageRole
 from app.models.ticket import Ticket, TicketStatus, TicketPriority
 from app.models.knowledge_document import KnowledgeDocument, DocumentCategory
 from app.models.analytics_event import AnalyticsEvent
+from app.models.conversation_analytics import (
+    ConversationAnalytics,
+    IntentCategory,
+    Sentiment,
+    SentimentTrend,
+    ResolutionStatus,
+    EffortLevel,
+    Complexity,
+    UrgencyLevel,
+    ChurnRisk,
+    RevenueImpact,
+    EscalationRisk,
+)
 
 __all__ = [
     # Base
@@ -75,4 +88,16 @@ __all__ = [
     "DocumentCategory",
     # AnalyticsEvent
     "AnalyticsEvent",
+    # ConversationAnalytics
+    "ConversationAnalytics",
+    "IntentCategory",
+    "Sentiment",
+    "SentimentTrend",
+    "ResolutionStatus",
+    "EffortLevel",
+    "Complexity",
+    "UrgencyLevel",
+    "ChurnRisk",
+    "RevenueImpact",
+    "EscalationRisk",
 ]

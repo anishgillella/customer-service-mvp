@@ -1070,4 +1070,194 @@ export const knowledgeApi = {
     apiRequest<KnowledgeStatsResponse>("/api/v1/knowledge/stats", { token }),
 };
 
+// ============================================================
+// ANALYTICS API
+// ============================================================
+
+export interface IntentDistribution {
+  intent: string;
+  count: number;
+  percentage: number;
+}
+
+export interface SentimentDistribution {
+  sentiment: string;
+  count: number;
+  percentage: number;
+}
+
+export interface ChurnRiskDistribution {
+  risk_level: string;
+  count: number;
+  percentage: number;
+}
+
+export interface ResolutionMetrics {
+  total_conversations: number;
+  resolved_count: number;
+  resolution_rate: number;
+  first_contact_resolution_rate: number;
+  avg_resolution_quality: number | null;
+}
+
+export interface PerformanceMetrics {
+  avg_helpfulness: number | null;
+  avg_empathy: number | null;
+  avg_appropriateness: number | null;
+  avg_accuracy: number | null;
+  tools_effective_rate: number | null;
+  personalization_rate: number | null;
+}
+
+export interface ContainmentMetrics {
+  ai_appropriate_rate: number | null;
+  should_have_escalated_rate: number | null;
+  self_service_candidate_rate: number | null;
+}
+
+export interface TopicCount {
+  topic: string;
+  count: number;
+}
+
+export interface KnowledgeGapItem {
+  gap: string;
+  frequency: number;
+}
+
+export interface TimeSeriesDataPoint {
+  date: string;
+  value: number;
+}
+
+export interface CustomerEffortDistribution {
+  effort: string;
+  count: number;
+  percentage: number;
+}
+
+export interface AnalyticsDashboardResponse {
+  start_date: string;
+  end_date: string;
+  total_conversations_analyzed: number;
+
+  intent_distribution: IntentDistribution[];
+  intent_category_distribution: IntentDistribution[];
+
+  sentiment_distribution: SentimentDistribution[];
+  avg_frustration_peak: number | null;
+
+  resolution_metrics: ResolutionMetrics;
+  customer_effort_distribution: CustomerEffortDistribution[];
+
+  performance_metrics: PerformanceMetrics;
+  containment_metrics: ContainmentMetrics;
+
+  churn_risk_distribution: ChurnRiskDistribution[];
+  avg_loyalty_impact: string | null;
+
+  top_topics: TopicCount[];
+  top_issues: TopicCount[];
+
+  knowledge_gaps: KnowledgeGapItem[];
+  faq_candidates: KnowledgeGapItem[];
+
+  conversations_over_time: TimeSeriesDataPoint[];
+  resolution_rate_over_time: TimeSeriesDataPoint[];
+  sentiment_over_time: TimeSeriesDataPoint[];
+
+  follow_up_needed_count: number;
+  follow_up_rate: number;
+}
+
+export interface BackfillStatusResponse {
+  total_conversations: number;
+  with_analytics: number;
+  without_analytics: number;
+  coverage_percentage: number;
+}
+
+export interface BackfillResponse {
+  message: string;
+  total: number;
+  success: number;
+  failed: number;
+  skipped: number;
+}
+
+export interface FollowUpItem {
+  conversation_id: string;
+  customer_name: string | null;
+  customer_email: string | null;
+  channel: string;
+  follow_up_reason: string | null;
+  brief_summary: string | null;
+  churn_risk: string | null;
+  started_at: string;
+}
+
+export interface FollowUpQueueResponse {
+  items: FollowUpItem[];
+  total: number;
+}
+
+export interface KnowledgeGapsResponse {
+  gaps: KnowledgeGapItem[];
+  faq_candidates: KnowledgeGapItem[];
+  total_analyzed: number;
+}
+
+// Analytics API
+export const analyticsApi = {
+  getDashboard: (token: string, params?: { days?: number; channel?: string }) => {
+    const searchParams = new URLSearchParams();
+    if (params?.days !== undefined) searchParams.set("days", params.days.toString());
+    if (params?.channel) searchParams.set("channel", params.channel);
+
+    const query = searchParams.toString();
+    return apiRequest<AnalyticsDashboardResponse>(
+      `/api/v1/analytics/dashboard${query ? `?${query}` : ""}`,
+      { token }
+    );
+  },
+
+  getBackfillStatus: (token: string) =>
+    apiRequest<BackfillStatusResponse>("/api/v1/analytics/backfill/status", { token }),
+
+  triggerBackfill: (token: string, limit: number = 50) =>
+    apiRequest<BackfillResponse>("/api/v1/analytics/backfill", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ limit }),
+    }),
+
+  extractSingle: (token: string, conversationId: string) =>
+    apiRequest<{ analytics: unknown | null; conversation_id: string }>(
+      `/api/v1/analytics/extract/${conversationId}`,
+      { method: "POST", token }
+    ),
+
+  getFollowUps: (token: string, limit?: number) => {
+    const searchParams = new URLSearchParams();
+    if (limit !== undefined) searchParams.set("limit", limit.toString());
+
+    const query = searchParams.toString();
+    return apiRequest<FollowUpQueueResponse>(
+      `/api/v1/analytics/follow-ups${query ? `?${query}` : ""}`,
+      { token }
+    );
+  },
+
+  getKnowledgeGaps: (token: string, days?: number) => {
+    const searchParams = new URLSearchParams();
+    if (days !== undefined) searchParams.set("days", days.toString());
+
+    const query = searchParams.toString();
+    return apiRequest<KnowledgeGapsResponse>(
+      `/api/v1/analytics/knowledge-gaps${query ? `?${query}` : ""}`,
+      { token }
+    );
+  },
+};
+
 export { ApiError };

@@ -14,7 +14,7 @@ import logging
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, status, Depends, BackgroundTasks
 from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -43,6 +43,7 @@ from app.schemas.conversation import (
 )
 from app.agents.orchestrator import get_orchestrator
 from app.agents.base import CustomerInfo, TenantInfo
+from app.services.analytics_extraction import get_analytics_extraction_service
 
 logger = logging.getLogger(__name__)
 
@@ -724,6 +725,7 @@ async def end_conversation(
     conversation_id: str,
     request: ConversationEndRequest | None = None,
     session: AsyncSession = Depends(get_db),
+    background_tasks: BackgroundTasks = None,
 ) -> dict:
     """
     End a conversation.
@@ -768,6 +770,24 @@ async def end_conversation(
         f"Ended conversation {conversation_id}: "
         f"{message_count} messages, {agent_switches} agent switches"
     )
+
+    # Trigger analytics extraction in background
+    # Note: We need a new session for background tasks
+    async def extract_analytics_background(conv_id: uuid.UUID):
+        """Extract analytics for the conversation in the background."""
+        try:
+            from app.core.database import async_session_maker
+            async with async_session_maker() as bg_session:
+                service = get_analytics_extraction_service()
+                await service.extract_analytics(conv_id, bg_session)
+                logger.info(f"Analytics extracted for conversation {conv_id}")
+        except Exception as e:
+            logger.error(f"Failed to extract analytics for conversation {conv_id}: {e}")
+
+    if background_tasks and message_count >= 2:  # Only extract if there are meaningful messages
+        import asyncio
+        # Schedule the extraction
+        asyncio.create_task(extract_analytics_background(uuid.UUID(conversation_id)))
 
     return {
         "status": "ended",

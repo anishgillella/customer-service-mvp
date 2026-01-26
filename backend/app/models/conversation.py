@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from app.models.booking import Booking
     from app.models.message import Message
     from app.models.ticket import Ticket
+    from app.models.conversation_analytics import ConversationAnalytics
 
 
 class Channel(str, Enum):
@@ -137,6 +138,9 @@ class Conversation(Base, UUIDMixin, TimestampMixin):
         "Message", back_populates="conversation", cascade="all, delete-orphan"
     )
     tickets: Mapped[list["Ticket"]] = relationship("Ticket", back_populates="conversation")
+    analytics: Mapped["ConversationAnalytics | None"] = relationship(
+        "ConversationAnalytics", back_populates="conversation", uselist=False
+    )
 
     # Indexes
     __table_args__ = (

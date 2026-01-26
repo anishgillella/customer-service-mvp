@@ -69,6 +69,24 @@ from app.schemas.knowledge import (
     KnowledgeDocumentUpdate,
     KnowledgeStatsResponse,
 )
+from app.schemas.analytics import (
+    ConversationAnalyticsExtraction,
+    FullAnalyticsExtraction,
+    VoiceAnalyticsExtraction,
+    EmailAnalyticsExtraction,
+    ConversationAnalyticsResponse,
+    AnalyticsDashboardResponse,
+    AnalyticsFilters,
+    IntentDistribution,
+    SentimentDistribution,
+    ChurnRiskDistribution,
+    ResolutionMetrics,
+    PerformanceMetrics,
+    ContainmentMetrics,
+    TopicCount,
+    KnowledgeGapItem,
+    TimeSeriesDataPoint,
+)
 
 __all__ = [
     # Base
@@ -131,4 +149,21 @@ __all__ = [
     "KnowledgeDocumentResponse",
     "KnowledgeDocumentUpdate",
     "KnowledgeStatsResponse",
+    # Analytics
+    "ConversationAnalyticsExtraction",
+    "FullAnalyticsExtraction",
+    "VoiceAnalyticsExtraction",
+    "EmailAnalyticsExtraction",
+    "ConversationAnalyticsResponse",
+    "AnalyticsDashboardResponse",
+    "AnalyticsFilters",
+    "IntentDistribution",
+    "SentimentDistribution",
+    "ChurnRiskDistribution",
+    "ResolutionMetrics",
+    "PerformanceMetrics",
+    "ContainmentMetrics",
+    "TopicCount",
+    "KnowledgeGapItem",
+    "TimeSeriesDataPoint",
 ]
